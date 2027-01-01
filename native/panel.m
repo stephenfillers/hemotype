@@ -16,7 +16,7 @@ static NSString *const LOOKS[] = {@"Vellum", @"Gilt", @"Cinnabar", @"Oxblood"};
 // Each look's glass, lit from above: the top color, then the bottom.
 static const int GLASS[][2] = {{0xF4ECDC, 0xB9AC94}, {0xF3BC62, 0xA8641C}, {0xDD6A2C, 0x7A2A0E}, {0xF0404A, 0x7E0A12}};
 static NSString *const HOURS[] = {@"Dawn", @"Dusk", @"Night"};
-enum { WIDTH = 356, EDGE = 28, PEAK = 20, GABLE = 32 };
+enum { WIDTH = 356, EDGE = 28, PEAK = 20 };
 static CGFloat g_peak = WIDTH / 2.0;  // where the card's point sits, under the menu bar icon
 
 static NSColor *bone(CGFloat alpha) { return [rgb(0xEBDFCB) colorWithAlphaComponent:alpha]; }
@@ -51,6 +51,24 @@ static NSBezierPath *lozenge(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
     [p lineToPoint:NSMakePoint(x + w / 2, y)];
     [p lineToPoint:NSMakePoint(x, y + h / 2)];
     [p lineToPoint:NSMakePoint(x - w / 2, y)];
+    [p closePath];
+    return p;
+}
+
+// A pointed window: two arcs, each centered on the opposite side.
+static NSBezierPath *lancet(NSRect r) {
+    CGFloat x = NSMinX(r), y = NSMinY(r), w = NSWidth(r), spring = y + w * 0.866;
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(x, NSMaxY(r))];
+    for (int i = 0; i <= 16; i++) {
+        double a = M_PI / 3 * i / 16;
+        [p lineToPoint:NSMakePoint(x + w - w * cos(a), spring - w * sin(a))];
+    }
+    for (int i = 15; i >= 0; i--) {
+        double a = M_PI / 3 * i / 16;
+        [p lineToPoint:NSMakePoint(x + w * cos(a), spring - w * sin(a))];
+    }
+    [p lineToPoint:NSMakePoint(NSMaxX(r), NSMaxY(r))];
     [p closePath];
     return p;
 }
@@ -94,29 +112,7 @@ static void heading(NSString *s, CGFloat x, CGFloat y, CGFloat w) {
     }
 }
 
-// MARK: stonework
-
-static NSGradient *stone(void) {
-    static NSGradient *g;
-    if (!g) g = [[NSGradient alloc] initWithColors:@[rgb(0x8B89A0), rgb(0x4B4962), rgb(0x1F1D30)]];
-    return g;
-}
-
-// Carved stone, lit from the left.
-static void carve(NSBezierPath *p, CGFloat shine) {
-    [stone() drawInBezierPath:p angle:0];
-    stroke(p, 0.8, bone(shine));
-}
-
-static NSBezierPath *polygon(const CGFloat *at, int points) {
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(at[0], at[1])];
-    for (int i = 1; i < points; i++) [p lineToPoint:NSMakePoint(at[2 * i], at[2 * i + 1])];
-    [p closePath];
-    return p;
-}
-
-// A curled stone leaf growing from (x, y); `side` is the way it leans.
+// A curled leaf growing from (x, y); `side` is the way it leans.
 static NSBezierPath *leaf(CGFloat x, CGFloat y, CGFloat side, CGFloat size) {
     NSBezierPath *p = [NSBezierPath bezierPath];
     [p moveToPoint:NSMakePoint(x, y + size * 0.5)];
@@ -201,21 +197,7 @@ static NSBezierPath *title(const TitleStep *step, size_t count, CGFloat x, CGFlo
     bool picked = self.shown == self.look;
     CGFloat w = NSWidth(self.bounds);
 
-    // The chosen window gets a gable with gold leaves.
-    if (picked) {
-        CGFloat foot = GABLE + 48, peak = 10;
-        for (int i = 1; i <= 3; i++) {
-            CGFloat t = i / 4.0;
-            for (int side = -1; side <= 1; side += 2) {
-                [gold(1) set];
-                [leaf(w / 2 + side * (w / 2 - 1) * t, peak + (foot - peak) * t, side, 4.5) fill];
-            }
-        }
-        carve(polygon((CGFloat[]){w / 2, peak, w - 1, foot, w - 1, foot + 4, 1, foot + 4, 1, foot}, 5), 0.8);
-        finial(w / 2, peak + 2, 5);
-    }
-
-    NSRect frame = NSMakeRect(3, GABLE + 3, w - 6, 98);
+    NSRect frame = NSMakeRect(3, 3, w - 6, 98);
     [night() set];
     [lancet(frame) fill];
     NSRect r = NSInsetRect(frame, 4, 0);
@@ -259,17 +241,17 @@ static NSBezierPath *title(const TitleStep *step, size_t count, CGFloat x, CGFlo
         stroke(cusp, 1, bone(0.8));
     }
     if (!picked) {
-        [[night() colorWithAlphaComponent:0.58] set];
+        [[night() colorWithAlphaComponent:0.74] set];
         NSRectFillUsingOperation(r, NSCompositingOperationSourceOver);
     }
     [NSGraphicsContext restoreGraphicsState];
 
     stroke(pane, 1, picked ? gold(1) : bone(0.3));
     stroke(lancet(frame), picked ? 2 : 1, picked ? gold(1) : bone(0.35));
-    text(self.label, script(14), bone(picked ? 1 : 0.75), NSMakeRect(-6, GABLE + 106, w + 12, 20), NSTextAlignmentCenter);
+    text(self.label, script(14), bone(picked ? 1 : 0.75), NSMakeRect(-6, 106, w + 12, 20), NSTextAlignmentCenter);
     if (picked) {
         [gold(1) set];
-        [lozenge(w / 2, GABLE + 132, 6, 7) fill];
+        [lozenge(w / 2, 132, 6, 7) fill];
     }
 }
 - (void)mouseDown:(NSEvent *)e { (void)e; [self report:self.look]; }
@@ -426,17 +408,17 @@ static NSString *clock_text(int minute) {
 - (BOOL)isFlipped { return YES; }
 
 - (void)build {
-    CGFloat in = WIDTH - 2 * EDGE, y = PEAK + 88;
+    CGFloat in = WIDTH - 2 * EDGE, y = PEAK + 98;
     [self addSubview:[[BloodleafSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, PEAK + 34, 46, 24) key:V_ON label:@"Bloodleaf"]];
 
     CGFloat tile = (in - 3 * 10) / 4;
     for (int i = 0; i < 4; i++) {
-        BloodleafTile *t = [[BloodleafTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, GABLE + 138)
+        BloodleafTile *t = [[BloodleafTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, 138)
                                                   key:V_LOOK label:LOOKS[i]];
         t.look = i;
         [self addSubview:t];
     }
-    y += GABLE + 138 + 16;
+    y += 138 + 16;
     self.slidersTop = y;
     y += 20;
 
@@ -524,13 +506,30 @@ static NSString *clock_text(int minute) {
 
     draw_logo(NSMakeRect(EDGE, PEAK + 17, 41, 58), g_shown[V_ON]);
     // The title, its first letter in red as a scribe would have it.
-    CGFloat size = 47, left = EDGE + 54, line = PEAK + 59;
-    NSBezierPath *initial = title(TITLE_INITIAL, sizeof TITLE_INITIAL / sizeof *TITLE_INITIAL, left, line, size);
-    stroke(initial, 2, bone(1));
-    [blood() set];
-    [initial fill];
+    CGFloat left = EDGE + 53, size = 188 * 100.0 / TITLE_WIDTH, line = PEAK + 46 + size * 0.35;
+    // Once color is drained from the screen the red would only look dim, so the letter turns bone too.
+    [(g_shown[V_ON] && g_shown[V_DRAIN] > 50 ? bone(1) : rgb(0xE0303C)) set];
+    [title(TITLE_INITIAL, sizeof TITLE_INITIAL / sizeof *TITLE_INITIAL, left, line, size) fill];
     [bone(1) set];
     [title(TITLE_REST, sizeof TITLE_REST / sizeof *TITLE_REST, left, line, size) fill];
+
+    // The chosen window is the lit one: its color spills onto the wall around it.
+    for (NSView *v in self.subviews) {
+        if (![v isKindOfClass:BloodleafTile.class] || ((BloodleafTile *)v).look != g_shown[V_LOOK]) continue;
+        NSColor *light = rgb(GLASS[g_shown[V_LOOK] & 3][0]);
+        NSPoint mid = NSMakePoint(NSMidX(v.frame), NSMinY(v.frame) + 54);
+        NSGradient *glow = [[NSGradient alloc] initWithColorsAndLocations:
+            [light colorWithAlphaComponent:0.62], 0.0, [light colorWithAlphaComponent:0.40], 0.45,
+            [light colorWithAlphaComponent:0.12], 0.75, [light colorWithAlphaComponent:0], 1.0, nil];
+        [NSGraphicsContext saveGraphicsState];
+        [[NSBezierPath bezierPathWithRect:NSInsetRect(self.bounds, 5, PEAK + 1)] addClip];
+        NSAffineTransform *tall = [NSAffineTransform transform];
+        [tall translateXBy:mid.x yBy:mid.y];
+        [tall scaleXBy:0.78 yBy:1];
+        [tall concat];
+        [glow drawFromCenter:NSZeroPoint radius:0 toCenter:NSZeroPoint radius:82 options:0];
+        [NSGraphicsContext restoreGraphicsState];
+    }
 
     CGFloat in = WIDTH - 2 * EDGE;
     heading(@"Alchemy", EDGE, self.slidersTop, in);

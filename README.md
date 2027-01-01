@@ -29,7 +29,7 @@ normal screen back. It changes no system settings and never opens at login.
 | `native/host.m` | The click-through sheet (gray and grain) and the shortcuts |
 | `native/panel.m` | The menu bar icon and its panel |
 | `native/logo.m` | The logo; `tools/make-icon.sh` turns it into the app icon |
-| `native/title.h` | The title's outlines, from UnifrakturCook Bold (SIL Open Font License) |
+| `native/title.h` | The title's outlines, from Cinzel Decorative Bold (SIL Open Font License) |
 | `bloodleaf_tests.blood` | Tests, run against a fake screen |
 
 The order matters: the sheet turns the picture gray, then the display's colour tables tint it. The

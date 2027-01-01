@@ -5,130 +5,134 @@ NSColor *rgb(int hex) {
                                 blue:(hex & 255) / 255.0 alpha:1];
 }
 
-// A pointed window: two arcs, each centered on the opposite side.
-NSBezierPath *lancet(NSRect r) {
-    CGFloat x = NSMinX(r), y = NSMinY(r), w = NSWidth(r), spring = y + w * 0.866;
+// The leaf: a drop of blood whose point bends like a living tip. All of its parts are laid out in
+// `r`, the blade without its stem, and `T` lists where the side veins leave the midrib.
+static const CGFloat BEND = 0.10;
+static const CGFloat T[] = {0.40, 0.58, 0.76, 0.93};
+enum { VEINS = sizeof T / sizeof *T };
+
+static NSPoint in(NSRect r, CGFloat x, CGFloat y) {
+    return NSMakePoint(NSMidX(r) + x * NSWidth(r), NSMinY(r) + y * NSHeight(r));
+}
+
+static NSBezierPath *blade(NSRect r) {
     NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(x, NSMaxY(r))];
-    for (int i = 0; i <= 16; i++) {
-        double a = M_PI / 3 * i / 16;
-        [p lineToPoint:NSMakePoint(x + w - w * cos(a), spring - w * sin(a))];
-    }
-    for (int i = 15; i >= 0; i--) {
-        double a = M_PI / 3 * i / 16;
-        [p lineToPoint:NSMakePoint(x + w * cos(a), spring - w * sin(a))];
-    }
-    [p lineToPoint:NSMakePoint(NSMaxX(r), NSMaxY(r))];
+    [p moveToPoint:in(r, BEND, 0)];
+    [p curveToPoint:in(r, 0.5, 0.6) controlPoint1:in(r, 0.02 + BEND * 0.5, 0.2) controlPoint2:in(r, 0.5, 0.34)];
+    [p curveToPoint:in(r, 0, 1) controlPoint1:in(r, 0.5, 0.84) controlPoint2:in(r, 0.2, 0.95)];
+    [p curveToPoint:in(r, -0.5, 0.6) controlPoint1:in(r, -0.2, 0.95) controlPoint2:in(r, -0.5, 0.84)];
+    [p curveToPoint:in(r, BEND, 0) controlPoint1:in(r, -0.5, 0.34) controlPoint2:in(r, -0.06 + BEND * 0.2, 0.24)];
     [p closePath];
     return p;
 }
 
-// A drop with a long flared point, like an upturned arch.
-static NSBezierPath *drop(NSRect r) {
-    CGFloat x = NSMinX(r), y = NSMinY(r), w = NSWidth(r), h = NSHeight(r), mid = x + w / 2;
+static NSBezierPath *midrib(NSRect r) {
     NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(mid, y)];
+    [p moveToPoint:in(r, 0, 1)];
+    [p curveToPoint:in(r, BEND, 0) controlPoint1:in(r, -0.03, 0.6) controlPoint2:in(r, 0, 0.3)];
+    return p;
+}
+
+// A side vein leaving the midrib at height `t`, to the right (1) or the left (-1).
+static NSBezierPath *vein(NSRect r, CGFloat t, int side) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:in(r, -0.01, t)];
+    [p curveToPoint:in(r, side * 0.6, t - 0.27) controlPoint1:in(r, side * 0.2, t - 0.04) controlPoint2:in(r, side * 0.45, t - 0.14)];
+    return p;
+}
+
+static NSBezierPath *stem(NSRect r) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:in(r, 0, 0.99)];
+    [p curveToPoint:in(r, 0.15, 1.11) controlPoint1:in(r, 0, 1.08) controlPoint2:in(r, 0.05, 1.13)];
+    return p;
+}
+
+static void trace(NSBezierPath *p, CGFloat width, NSColor *color) {
+    p.lineWidth = width;
+    p.lineCapStyle = NSLineCapStyleRound;
+    p.lineJoinStyle = NSLineJoinStyleRound;
+    [color set];
+    [p stroke];
+}
+
+void draw_logo(NSRect box, bool lit) {
+    CGFloat edge = NSWidth(box) * 0.05;
+    NSRect r = NSMakeRect(NSMinX(box) + edge, NSMinY(box) + edge, NSWidth(box) - 2 * edge, NSHeight(box) * 0.84);
+    CGFloat w = NSWidth(r), lead = w * 0.024;
+    NSColor *dark = rgb(0x0A0712), *gold = rgb(lit ? 0xD9B36A : 0x8E7A58);
+    NSBezierPath *outline = blade(r);
+    trace(stem(r), lead * 2.4, gold);
+
+    [NSGraphicsContext saveGraphicsState];
+    [outline addClip];
+    // Red glass from the tip down, brighter on the left where the light falls.
+    static const int LEFT[] = {0xFF7A66, 0xF0404A, 0xD81E2C, 0xB81222, 0x8E0B18};
+    static const int RIGHT[] = {0xD81E2C, 0xB81222, 0x9A0D1C, 0x780814, 0x56040D};
     for (int side = 1; side >= -1; side -= 2) {
-        NSPoint (^at)(CGFloat, CGFloat) = ^(CGFloat a, CGFloat b) { return NSMakePoint(mid + side * a * w, y + b * h); };
-        if (side == 1) {
-            [p curveToPoint:at(0.5, 0.66) controlPoint1:at(0.05, 0.30) controlPoint2:at(0.5, 0.40)];
-            [p curveToPoint:at(0, 1) controlPoint1:at(0.5, 0.87) controlPoint2:at(0.28, 1)];
-        } else {
-            [p curveToPoint:at(0.5, 0.66) controlPoint1:at(0.28, 1) controlPoint2:at(0.5, 0.87)];
-            [p curveToPoint:at(0, 0) controlPoint1:at(0.5, 0.40) controlPoint2:at(0.05, 0.30)];
+        [NSGraphicsContext saveGraphicsState];
+        if (side < 0) {
+            NSBezierPath *half = midrib(r);
+            [half lineToPoint:in(r, -2, -1)];
+            [half lineToPoint:in(r, -2, 1.5)];
+            [half lineToPoint:in(r, 0, 1.5)];
+            [half closePath];
+            [half addClip];
         }
-    }
-    [p closePath];
-    return p;
-}
-
-void draw_logo(NSRect r, bool lit) {
-    CGFloat w = NSWidth(r), lead = w * 0.026;
-    NSColor *dark = rgb(0x08060F), *gold = rgb(lit ? 0xD9B36A : 0x8E7A58);
-    [dark set];
-    [lancet(r) fill];
-    NSRect glass = NSInsetRect(r, w * 0.085, 0);
-    glass.origin.y += w * 0.15;
-    glass.size.height -= w * 0.235;
-    CGFloat x = NSMidX(r), halo = w * 0.35, y = NSMinY(r) + NSHeight(r) * 0.53, far = NSHeight(r);
-
-    [NSGraphicsContext saveGraphicsState];
-    [lancet(glass) addClip];
-    // Night sky: shards fanned around the drop, with a ring of firelight closest to it.
-    static const int SKY[] = {0x2B3F8F, 0x4A2C86, 0x1E2C6B, 0x6B2F8C, 0x25357C, 0x3A2272};
-    static const int HALO[] = {0xC2551F, 0xE39A35, 0xA83A1C, 0xD97F2A};
-    enum { RAYS = 12 };
-    for (int ring = 0; ring < 2; ring++) {
-        for (int i = 0; i < RAYS; i++) {
-            double a = 2 * M_PI * (i + 0.5) / RAYS, b = a + 2 * M_PI / RAYS;
-            CGFloat reach = ring ? halo : far;
-            NSBezierPath *p = [NSBezierPath bezierPath];
-            [p moveToPoint:NSMakePoint(x, y)];
-            if (ring) {
-                [p appendBezierPathWithArcWithCenter:NSMakePoint(x, y) radius:reach startAngle:a * 180 / M_PI endAngle:b * 180 / M_PI];
-            } else {
-                [p lineToPoint:NSMakePoint(x + reach * cos(a), y + reach * sin(a))];
-                [p lineToPoint:NSMakePoint(x + reach * cos(b), y + reach * sin(b))];
-            }
+        const int *glass = side < 0 ? LEFT : RIGHT;
+        [rgb(glass[0]) set];
+        NSRectFill(NSInsetRect(r, -lead, -lead));
+        for (int i = 0; i < VEINS; i++) {
+            // Everything below this vein; the next one paints over the rest.
+            NSBezierPath *p = vein(r, T[i], side);
+            [p lineToPoint:in(r, side, 1.4)];
+            [p lineToPoint:in(r, -side * 0.1, 1.4)];
+            [p lineToPoint:in(r, -side * 0.1, T[i])];
             [p closePath];
-            [rgb(ring ? HALO[i % 4] : SKY[i % 6]) set];
+            [rgb(glass[i + 1]) set];
             [p fill];
-            p.lineWidth = lead;
-            [dark set];
-            [p stroke];
         }
+        [NSGraphicsContext restoreGraphicsState];
     }
-    // The drop, cut into facets that catch the light from the upper left.
-    NSRect d = NSMakeRect(x - w * 0.19, y - w * 0.37, w * 0.38, w * 0.62);
-    NSBezierPath *edge = drop(d);
-    [NSGraphicsContext saveGraphicsState];
-    [edge addClip];
-    NSPoint heart = {x, NSMinY(d) + NSHeight(d) * 0.62};
-    const NSPoint rim[] = {{x, NSMinY(d)}, {NSMaxX(d) + w, heart.y - w * 0.3}, {NSMaxX(d) + w, heart.y + w * 0.55},
-                           {x, NSMaxY(d) + w}, {NSMinX(d) - w, heart.y + w * 0.55}, {NSMinX(d) - w, heart.y - w * 0.3}};
-    static const int RED[] = {0xD81E2C, 0xA30E1C, 0x6E0712, 0x8E0B18, 0xC81826, 0xFF5B55};
-    for (int i = 0; i < 6; i++) {
-        NSBezierPath *p = [NSBezierPath bezierPath];
-        [p moveToPoint:heart];
-        [p lineToPoint:rim[i]];
-        [p lineToPoint:rim[(i + 1) % 6]];
-        [p closePath];
-        [rgb(RED[i]) set];
-        [p fill];
-        p.lineWidth = lead * 0.7;
-        [dark set];
-        [p stroke];
-    }
-    [NSGraphicsContext restoreGraphicsState];
-    edge.lineWidth = lead * 1.6;
-    [dark set];
-    [edge stroke];
     if (!lit) {
-        [[dark colorWithAlphaComponent:0.66] set];
-        NSRectFillUsingOperation(r, NSCompositingOperationSourceOver);
+        [[dark colorWithAlphaComponent:0.62] set];
+        NSRectFillUsingOperation(NSInsetRect(r, -lead, -lead), NSCompositingOperationSourceOver);
     }
+    for (int i = 0; i < VEINS; i++) {
+        for (int side = -1; side <= 1; side += 2) trace(vein(r, T[i], side), lead, dark);
+    }
+    trace(midrib(r), lead * 1.5, dark);
     [NSGraphicsContext restoreGraphicsState];
-
-    NSBezierPath *inner = lancet(glass), *outer = lancet(NSInsetRect(r, lead / 2, lead / 2));
-    inner.lineWidth = lead * 0.8;
-    outer.lineWidth = lead * 1.4;
-    [gold set];
-    [inner stroke];
-    [outer stroke];
+    trace(outline, lead * 2.4, dark);
+    trace(blade(NSInsetRect(r, -lead * 1.5, -lead * 1.5)), lead, gold);
 }
 
 void draw_bar_logo(bool lit) {
-    NSBezierPath *frame = lancet(NSMakeRect(lit ? 2 : 2.75, lit ? 0.75 : 1.5, lit ? 14 : 12.5, lit ? 18.25 : 16.75));
-    NSBezierPath *heart = drop(NSMakeRect(6, 6, 6, 9.5));
-    [NSColor.blackColor set];
-    if (lit) {
-        // Lit: a solid window with the drop cut out of it.
-        [frame appendBezierPath:heart];
-        frame.windingRule = NSWindingRuleEvenOdd;
-        [frame fill];
-    } else {
-        frame.lineWidth = 1.4;
-        [frame stroke];
-        [heart fill];
+    NSRect r = NSMakeRect(3, 1.5, 12, 14.5);
+    NSColor *black = NSColor.blackColor;
+    trace(stem(r), 1.5, black);
+    if (!lit) {
+        trace(blade(NSInsetRect(r, 0.5, 0.5)), 1.3, black);
+        NSBezierPath *rib = [NSBezierPath bezierPath];
+        [rib moveToPoint:in(r, 0, 1)];
+        [rib lineToPoint:in(r, 0, 0.45)];
+        trace(rib, 1.2, black);
+        return;
     }
+    // Lit: a solid leaf with the midrib and one pair of veins cut out. More would blur at this size.
+    [black set];
+    [blade(r) fill];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationDestinationOut;
+    NSBezierPath *rib = [NSBezierPath bezierPath];
+    [rib moveToPoint:in(r, 0, 0.88)];
+    [rib lineToPoint:in(r, 0.01, 0.34)];
+    trace(rib, 1.1, black);
+    for (int side = -1; side <= 1; side += 2) {
+        NSBezierPath *p = [NSBezierPath bezierPath];
+        [p moveToPoint:in(r, 0, 0.74)];
+        [p lineToPoint:in(r, side * 0.27, 0.53)];
+        trace(p, 1.1, black);
+    }
+    [NSGraphicsContext restoreGraphicsState];
 }

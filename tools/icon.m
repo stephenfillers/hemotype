@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
                 NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(100, 100, 824, 824) xRadius:185 yRadius:185];
                 [[[NSGradient alloc] initWithStartingColor:rgb(0x3A2658) endingColor:rgb(0x0C0A16)]
                     drawInBezierPath:tile relativeCenterPosition:NSMakePoint(0, -0.1)];
-                draw_logo(NSMakeRect(277, 168, 470, 680), true);
+                draw_logo(NSMakeRect(282, 182, 460, 660), true);
                 NSString *name = [NSString stringWithFormat:@"%s/icon_%dx%d%s.png", argv[1], base, base, scale == 2 ? "@2x" : ""];
                 if (![[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:name atomically:YES]) return 1;
             }
