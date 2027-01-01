@@ -4,12 +4,6 @@ namespace hemotype
 @derive(std.Json, Copy, Eq, Show)
 pub struct Slot { pub minute: u64, pub mode: Mode }
 
-/// How the panel itself looks.
-@derive(std.Json, Copy, Eq, Show)
-pub enum Style { Lab, Gothic }
-
-pub fn Style.index(s: Style) -> u64 { if s == Style.Lab { 0 } else { 1 } }
-
 /// Everything the panel can change. Saved between launches. Amounts are percentages.
 @derive(std.Json, Copy, Eq, Show)
 pub struct Settings {
@@ -27,7 +21,6 @@ pub struct Settings {
     /// How wide each dither dot is, in pixels.
     pub dot: u64 = 3
     pub strength: u64 = 60
-    pub style: Style = Style.Lab
     pub scheduled: bool = false
     pub day: Slot = Slot { minute: 420, mode: Mode.Saline }
     pub evening: Slot = Slot { minute: 1080, mode: Mode.Plasma }
@@ -38,7 +31,7 @@ pub struct Settings {
 
 /// One thing on the panel. The order matches `V_*` in `native/hemotype.h`.
 @derive(Copy, Eq, Show)
-pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength, Style }
+pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength }
 
 pub const DAY_MINUTES: u64 = 1440
 
@@ -87,7 +80,6 @@ pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
         .Dither => s.dither = Dither.at(v)
         .Dot => s.dot = v
         .Strength => s.strength = v
-        .Style => s.style = if v == 0 { .Lab } else { .Gothic }
     }
     s = s.safe()
 }
@@ -117,7 +109,7 @@ pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
     let all: Vec<u64> = [
         on, s.mode.index(), s.grain, s.matte, s.warmth, s.drain, s.dim, shades, scheduled,
         s.day.minute, s.evening.minute, s.night.minute,
-        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength, s.style.index(), trial,
+        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength, trial,
     ]
     [x.to_i32() for x in all]
 }

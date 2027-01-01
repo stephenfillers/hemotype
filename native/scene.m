@@ -7,7 +7,7 @@ static NSString *const SHADER = @R"(
 #include <metal_stdlib>
 using namespace metal;
 
-struct Scene { float width, height, floor, pitch; float lit[4], tilt[4], slope[4], ripple[4], stir[4]; float drained; int samples; float time, spread, shift; };
+struct Scene { float width, height, floor, pitch; float lit[4], tilt[4], slope[4], ripple[4], stir[4]; int samples; float time, spread, shift; };
 
 constant float R = 0.33, WALL = 0.034, LEVEL = 1.08;
 constant float3 ROOM = float3(0.051, 0.059, 0.067);
@@ -180,9 +180,6 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             // Darker in the middle, where you look through the most of it.
             float core = smoothstep(0.15, 0.62, t);
             float3 deep = DEEP[i], bright = GLOW[i];
-            float grey = dot(bright, float3(0.3, 0.55, 0.15));
-            bright = mix(bright, float3(mix(grey, 0.92, lit)), 0.8 * s.drained);
-            deep = mix(deep, float3(mix(grey * 0.35, 0.42, lit)), 0.8 * s.drained);
             float3 light = mix(bright, deep, core * (lit > 0 ? mix(0.9, 0.55, lit) : 0.9)) * lamp;
             light = mix(light, mix(bright, float3(1), 0.4), lit * 0.55 * smoothstep(0.85, 1.25, lamp));
             light *= mix(0.42, 1.18, lit);
@@ -229,7 +226,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
         color += left * f * shine * (hit == 3 ? 1.6 : 1.0);
         if (hit == 3) {  // the liquid's skin catches light, most of all where it meets the glass
             float ring = smoothstep(0.80, 0.97, length(p.xz) / (R - WALL));
-            color += left * mix(GLOW[i], float3(0.8), 0.35 + 0.5 * s.drained) * (0.09 + 0.62 * ring) * mix(0.45, 1.0, lit);
+            color += left * mix(GLOW[i], float3(0.8), 0.35) * (0.09 + 0.62 * ring) * mix(0.45, 1.0, lit);
             left *= 0.85;
         }
         if (place == ROOM_AIR) color += float3(0.42, 0.46, 0.50) * smoothstep(0.34, 0.06, face) * mix(1.0, 0.5, smoothstep(0.3, 0.0, p.y));

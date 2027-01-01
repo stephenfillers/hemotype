@@ -22,28 +22,27 @@ normal screen back. It changes no system settings and never opens at login.
 
 | File | Does |
 |---|---|
-| `look.blood` | The colours of each look, the 16 shades and the grain |
-| `dither.blood` | The dither patterns and the table that cuts tones into shades |
+| `look.blood` | The colours of each look, the shades and the grain |
+| `dither.blood` | The dither patterns and the curve that cuts tones into shades |
 | `settings.blood` | What the panel can change, saving it, and the schedule |
 | `session.blood` | The 30-second trial and what each event does |
 | `app.blood` | Running, restoring and resetting |
 | `screen.blood` | The `Screen` service and its macOS layer |
-| `native/host.m` | The click-through sheet (gray and grain) and the shortcuts |
-| `native/panel.m` | The menu bar icon and its panel, with the gothic style |
-| `native/lab.m` | The laboratory style |
-| `native/scene.m` | The laboratory's vials, ray traced with Metal |
-| `native/logo.m` | The menu bar icon and the gothic emblem |
+| `native/host.m` | The click-through sheet, which does everything to the screen, and the shortcuts |
+| `native/panel.m` | The menu bar icon and its panel |
+| `native/lab.m` | Drawing the panel's controls |
+| `native/scene.m` | The panel's vials, ray traced with Metal |
+| `native/logo.m` | Drawing the menu bar icon |
 | `tools/make-icon.sh` | Draws the app icon from `native/scene.m` |
-| `native/title.h` | The title's outlines, from Cinzel Decorative Bold (SIL Open Font License) |
 | `hemotype_tests.blood` | Tests, run against a fake screen |
 
-The order matters: the sheet turns the picture gray, then the display's colour tables tint it. The
-Color Filters setting in macOS can't do the graying, because it runs last and would gray the tint.
+Everything happens in the sheet, in this order: it drains the color, adds the speckle, mixes in a faint
+pattern of thresholds for the dithering, rounds each pixel to one of a few shades, and tints the result.
+The panel sits above the sheet, so it always shows its own colors. So does the pointer.
 
-Dithering works the same way round: the sheet mixes in a faint pattern of thresholds, and the colour
-tables then round each pixel to one of a few shades.
+Limited shades with some color left take three passes, one for each channel; everything else takes one.
 
-The sheet uses undocumented macOS classes, so a macOS update could break it. With Drain
-color at 0, Hemotype runs without them.
+The sheet uses undocumented macOS classes, so a macOS update could break it. If they're missing, Hemotype
+stops and the screen stays normal.
 
 Built with Blood 0.0.30, which is pre-alpha: newer versions may need code changes.

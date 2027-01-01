@@ -6,11 +6,6 @@ Package {
     ffi: Ffi {
         symbols: [
             "hemotype_*",
-            "CGGetActiveDisplayList",
-            "CGDisplayGammaTableCapacity",
-            "CGGetDisplayTransferByTable",
-            "CGSetDisplayTransferByTable",
-            "CGDisplayRestoreColorSyncSettings",
         ]
         macos: Link {
             c_sources: ["native/host.m", "native/panel.m", "native/logo.m", "native/lab.m", "native/scene.m"]

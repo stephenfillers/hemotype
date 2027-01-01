@@ -11,8 +11,12 @@ enum { EV_NONE, EV_TOGGLE, EV_KEEP, EV_QUIT, EV_DISPLAYS, EV_PICK, EV_SHADES, EV
 enum {
     V_ON, V_LOOK, V_GRAIN, V_MATTE, V_WARMTH, V_DRAIN, V_DIM, V_SHADES, V_SCHEDULED,
     V_DAY_AT, V_EVENING_AT, V_NIGHT_AT, V_DAY_LOOK, V_EVENING_LOOK, V_NIGHT_LOOK,
-    V_DITHER, V_DOT, V_STRENGTH, V_STYLE, V_TRIAL, V_COUNT
+    V_DITHER, V_DOT, V_STRENGTH, V_TRIAL, V_COUNT
 };
+
+// The sheet goes above everything other apps show, even tooltips and dragged icons, and the panel above
+// the sheet, so the settings stay clear whatever the look.
+enum { SHEET_LEVEL = 501, PANEL_LEVEL };
 
 void hemotype_push(int32_t code, int32_t value);
 

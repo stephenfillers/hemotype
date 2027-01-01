@@ -9,13 +9,18 @@ pub enum Mode { Saline, Plasma, Iodine, Venous }
 @derive(Copy, Eq, Show)
 pub struct Tint { pub r: f32, pub g: f32, pub b: f32, pub lift: f32 }
 
-/// One display's colour table: what each input level comes out as.
-pub struct Table { pub display: u32, pub r: Vec<f32>, pub g: Vec<f32>, pub b: Vec<f32> }
+/// Everything the sheet over the screen does, in order: it drains `drain` percent of the color under it,
+/// shows the grain at `grain` percent, mixes in `mix` of the dither pattern (0 to 1), moves each level to
+/// its shade on `curve` (none if that's empty), and tints the result.
+@derive(Eq)
+pub struct Sheet { pub drain: u64, pub grain: u64, pub mix: f32, pub curve: Vec<f32>, pub tint: Tint }
 
 /// The most the picture may be dimmed, in percent. Keeps the screen readable.
 pub const MAX_DIM: u64 = 40
 /// The grain tile's width and height in pixels. Large, so the eye can't find the repeat.
 pub const TILE: u64 = 1024
+/// How many levels the shades are worked out for.
+pub const CURVE: u64 = 1024
 /// How opaque the grain is at full strength, out of 255.
 pub const MAX_GRAIN: u64 = 44
 /// The paper's own shade, from 0 (black) to 1 (white).
@@ -87,38 +92,28 @@ pub fn stepped(level: f32, levels: u64) -> f32 {
     (x - pull * (x * turn).sin() / turn) / steps
 }
 
-priv fn scale(xs: Vec<f32>, gain: f32, lift: f32, s: Settings) -> Vec<f32> {
-    let n = xs.len()
-    let out: Vec<f32> = Vec.with_capacity(n)
+/// The shade that each of `CURVE` levels, from black to white, becomes. Empty when shades are unlimited.
+pub fn curve(s: Settings) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if !s.shades { return out }
     let dithering = cut(s)
-    for i in 0..n {
-        let v = xs[i]
-        if s.shades && n > 1 {
-            // Step the input level, then read the display's own curve there.
-            let level = i.to_f32() / (n - 1).to_f32()
-            let shade = match dithering {
-                .Some(c) => c.shade(level)
-                .None => stepped(level, s.levels)
-            }
-            let at = shade * (n - 1).to_f32()
-            let low = std.num.min(at.to_u64(), n - 2)
-            let part = at - low.to_f32()
-            v = xs[low] * (1.0 - part) + xs[low + 1] * part
-        }
-        out.push(gain * (lift + (1.0 - lift) * v))
+    for i in 0..CURVE {
+        let level = i.to_f32() / (CURVE - 1).to_f32()
+        out.push(match dithering {
+            .Some(c) => c.shade(level)
+            .None => stepped(level, s.levels)
+        })
     }
     out
 }
 
-/// `base` with these settings' tint and shades on top, so the display's own calibration is kept.
-pub fn tinted(base: Table, s: Settings) -> Table {
-    let t = tint(s)
-    Table {
-        display: base.display
-        r: scale(base.r, t.r, t.lift, s)
-        g: scale(base.g, t.g, t.lift, s)
-        b: scale(base.b, t.b, t.lift, s)
+/// What these settings do to the screen.
+pub fn sheet(s: Settings) -> Sheet {
+    let mix: f32 = match cut(s) {
+        .Some(c) => c.mix
+        .None => 0.0
     }
+    Sheet { drain: s.drain, grain: s.grain, mix, curve: curve(s), tint: tint(s) }
 }
 
 /// Adds smooth noise with features about `cell` pixels wide. Wraps at the edges.

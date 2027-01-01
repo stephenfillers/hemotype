@@ -3,15 +3,7 @@
 
 static const int ACCENT[] = {0xE2D2AA, 0xFFAE2B, 0xFF6A2C, 0xF02A42};
 
-static bool g_lab = true;
-bool lab_style(void) { return g_lab; }
-void lab_use(bool lab) { g_lab = lab; }
-
-static CGFloat g_drained;
-void lab_drained(CGFloat amount) { g_drained = amount; }
-NSColor *lab_fluid(int look) {
-    return [rgb(ACCENT[look & 3]) blendedColorWithFraction:0.7 * g_drained ofColor:rgb(0xF2F0EC)];
-}
+NSColor *lab_fluid(int look) { return rgb(ACCENT[look & 3]); }
 NSColor *lab_ink(CGFloat alpha) { return [rgb(0xF0F4F6) colorWithAlphaComponent:alpha]; }
 // Digits keep one width, so values don't jitter while a slider moves.
 NSFont *lab_font(CGFloat size, NSFontWeight weight) { return [NSFont monospacedDigitSystemFontOfSize:size weight:weight]; }

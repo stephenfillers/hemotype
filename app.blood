@@ -13,42 +13,21 @@ priv fn stop_path(dir: str) -> str { std.path.join(dir, "stop") }
 
 priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
 
-/// Undoes everything. Nothing Hemotype does outlives its process, so there's no saved state to lose.
-priv fn restore_all() needs { Screen } {
-    Screen.uncover()
-    Screen.restore_color()
-}
-
 /// Makes the screen match `want`, doing only what changed since `shown`. `fresh` redoes it all.
-priv fn apply(want: Settings, shown: Settings, base: Vec<Table>, fresh: bool) -> bool needs { Screen, std.sys.Stdio } {
+/// Nothing this does outlives the process, so there's no saved state to lose.
+priv fn apply(want: Settings, shown: Settings, fresh: bool) -> bool needs { Screen } {
     if !want.on {
-        if shown.on { restore_all() }
+        if shown.on { Screen.uncover() }
         return true
     }
-    if base.is_empty() { return false }
     let first = fresh || !shown.on
-    let c = cut(want)
     let pattern = first || want.dither != shown.dither || want.levels != shown.levels || want.dot != shown.dot
-    if c is .Some(_) && (pattern || cut(shown) is .None) {
+    if cut(want) is .Some(_) && (pattern || cut(shown) is .None) {
         if !Screen.load_dither(dither_tile(want.dither, want.levels, want.dot), TILE_DOTS * want.dot) { return false }
     }
-    let same_shades = want.shades == shown.shades && want.levels == shown.levels && c == cut(shown)
-    if first || tint(want) != tint(shown) || !same_shades {
-        for i in 0..base.len() {
-            if !Screen.paint(tinted(base[i], want)) { return false }
-        }
-    }
-    if first || want.drain != shown.drain || want.grain != shown.grain || pattern || c != cut(shown) {
-        let mix: f32 = match c {
-            .Some(x) => x.mix
-            .None => 0.0
-        }
-        if !Screen.cover(want.drain, want.grain, mix) {
-            say("hemotype: couldn't drain the color or show the grain")
-            return false
-        }
-    }
-    true
+    let next = sheet(want)
+    if !first && !pattern && next == sheet(shown) { return true }
+    Screen.cover(next)
 }
 
 /// The local time of day in minutes, or noon if the time zone can't be read.
@@ -83,15 +62,13 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
         return .Failed
     }
     std.sys.write_text(pid_path(dir), "${std.os.current_pid()}")?
-    defer restore_all()
+    defer Screen.uncover()
     let side = Screen.tile_side()
     if !Screen.load_grain(grain_tile(side), side) {
         say("hemotype: couldn't make the grain")
         return .Failed
     }
 
-    Screen.restore_color()
-    let base = Screen.capture()
     let s = Session.start(start, start.trusted && !once, std.sys.Clock.now())
     let shown = Settings { on: false, ..start }
     let saved = start
@@ -102,8 +79,8 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
     loop {
         // The guard goes up before the screen changes and comes down after.
         if s.on_trial() && !guarded { Screen.deadman(DEADMAN_SECONDS) }
-        if !apply(s.set, shown, base, fresh) {
-            say("hemotype: couldn't change the display colors")
+        if !apply(s.set, shown, fresh) {
+            say("hemotype: macOS wouldn't change the screen, so it's back to normal")
             out = .Failed
             break
         }
@@ -126,11 +103,7 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
         let asked = stop_asked(dir)
         match s.step(if asked { Event.Quit } else { e }, std.sys.Clock.now(), minute_now()) {
             .Go => {}
-            .Reload => {
-                Screen.restore_color()
-                base = Screen.capture()
-                fresh = true
-            }
+            .Reload => fresh = true
             .Stop => break
             .TimedOut => if once {
                 out = .TimedOut
@@ -142,8 +115,16 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
     out
 }
 
-/// Stops a running Hemotype if there is one, by force if it won't answer, then undoes its changes.
-pub fn reset(dir: str) -> bool needs { Screen, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+/// Whether a copy of Hemotype is running.
+pub fn running(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(lock_path(dir))? { return false }
+    let fd = std.sys.Fs.open(lock_path(dir), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    !take_lock(fd)
+}
+
+/// Stops a running Hemotype if there is one, by force if it won't answer. Its changes end with it.
+pub fn reset(dir: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(dir)?
     let fd = std.sys.Fs.open(lock_path(dir), .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -176,6 +157,5 @@ pub fn reset(dir: str) -> bool needs { Screen, std.sys.Fs, std.sys.Clock, std.sy
         return false
     }
     std.sys.Fs.remove_tree(stop_path(dir))?
-    restore_all()
     true
 }

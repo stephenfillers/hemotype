@@ -42,7 +42,7 @@ pub fn Dither.parse(s: str) -> Option<Dither> {
 }
 
 /// How dithering is done: the sheet over the screen mixes in `mix` of a threshold pattern, then the
-/// display's colour table sends `level * slope + offset`, rounded down, to one of `steps + 1` shades.
+/// curve in `look.blood` sends `level * slope + offset`, rounded down, to one of `steps + 1` shades.
 ///
 /// At its weakest the pattern spans exactly one step, so a tone between two shades lands on the
 /// lighter one in just the right share of pixels. Stronger patterns span several steps, which mixes
@@ -70,7 +70,7 @@ pub fn cut(s: Settings) -> Option<Cut> {
     .Some(Cut { mix: span / (span + k), slope: span + k, offset, steps })
 }
 
-/// The shade, from 0 to 1, that the table gives a level the sheet has already mixed.
+/// The shade, from 0 to 1, that the curve gives a level the pattern is already mixed into.
 pub fn Cut.shade(c: Cut, level: f32) -> f32 {
     let at = std.num.clamp(level * c.slope + c.offset, 0.0, c.steps)
     at.to_u64().to_f32() / c.steps

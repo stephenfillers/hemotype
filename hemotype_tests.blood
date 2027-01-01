@@ -3,8 +3,6 @@ namespace hemotype
 struct FakeState {
     script: Vec<Event>
     at: u64
-    tinted: bool
-    paints: u64
     covers: u64
     covered: bool
     drain: u64
@@ -13,7 +11,6 @@ struct FakeState {
     dithers: u64
     deadman: u32
     deadman_set: u64
-    paint_ok: bool
     open_ok: bool
     cover_ok: bool
     stop_at: u64
@@ -27,14 +24,9 @@ service FakeControl {
 
 fn fake(move script: Vec<Event>) -> FakeState {
     FakeState {
-        script, at: 0, tinted: false, paints: 0, covers: 0, covered: false, drain: 0, grain: 0, mix: 0.0, dithers: 0
-        deadman: 0, deadman_set: 0, paint_ok: true, open_ok: true, cover_ok: true, stop_at: 0, polls: 0, numbers: []
+        script, at: 0, covers: 0, covered: false, drain: 0, grain: 0, mix: 0.0, dithers: 0
+        deadman: 0, deadman_set: 0, open_ok: true, cover_ok: true, stop_at: 0, polls: 0, numbers: []
     }
-}
-
-fn flat() -> Table {
-    let ramp: Vec<f32> = [0.0, 0.5, 1.0]
-    Table { display: 1, r: ramp.clone(), g: ramp.clone(), b: ramp.clone() }
 }
 
 fn cell(init: FakeState) -> std.sync.Shared<std.sync.Mutex<FakeState>> {
@@ -51,28 +43,19 @@ layer Screen.Fake(move init: FakeState): Screen, FakeControl needs { std.sys.Fs 
             s.deadman_set += 1
         }
     }
-    fn capture() -> Vec<Table> { [flat()] }
-    fn paint(_t: Table) -> bool {
-        state.with_mutex { mut s =>
-            s.paints += 1
-            s.tinted = true
-            s.paint_ok
-        }
-    }
-    fn restore_color() { state.with_mutex { mut s => s.tinted = false } }
     fn tile_side() -> u64 { 32 }
     fn load_grain(tile: [u8], side: u64) -> bool { tile.len() == side * side * 4 }
     fn load_dither(tile: [u8], side: u64) -> bool {
         state.with_mutex { mut s => s.dithers += 1 }
         tile.len() == side * side * 4
     }
-    fn cover(drain: u64, grain: u64, mix: f32) -> bool {
+    fn cover(c: Sheet) -> bool {
         state.with_mutex { mut s =>
-            s.mix = mix
+            s.mix = c.mix
             s.covers += 1
             s.covered = true
-            s.drain = drain
-            s.grain = grain
+            s.drain = c.drain
+            s.grain = c.grain
             s.cover_ok
         }
     }
@@ -95,7 +78,6 @@ layer Screen.Fake(move init: FakeState): Screen, FakeControl needs { std.sys.Fs 
 }
 
 fn assert_restored(s: FakeState) needs { std.test.Asserts } {
-    assert !s.tinted
     assert !s.covered
 }
 
@@ -108,7 +90,7 @@ test "an unconfirmed look from the command line turns itself off" {
         std.sys.Clock.Test.set_step(std.time.seconds(1))
         assert run(lit(), true, "/p")? == Outcome.TimedOut
         let s = FakeControl.look()
-        assert s.paints == 1 && s.covers == 1 && s.deadman == DEADMAN_SECONDS
+        assert s.covers == 1 && s.deadman == DEADMAN_SECONDS
         assert_restored(s)
         assert !std.sys.Fs.exists("/p/settings.json")?
     }
@@ -144,7 +126,7 @@ test "starting switched off leaves the screen alone" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake([.Tick, .Quit])) } {
         assert run(Settings {}, false, "/p")? == Outcome.Stopped
         let s = FakeControl.look()
-        assert s.paints == 0 && s.covers == 0 && s.deadman_set == 0
+        assert s.covers == 0 && s.deadman_set == 0
     }
 }
 
@@ -163,10 +145,8 @@ test "each change touches only what it has to" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake(script)) } {
         assert run(lit(), false, "/p")? == Outcome.Stopped
         let s = FakeControl.look()
-        // The grain and the shades need both; the dim and the look only a paint; the drain only the sheet.
-        // The new pattern needs the sheet, as its table is the same.
-        assert s.paints == 6
-        assert s.covers == 6
+        // One for the first look, six for the changes and one for the displays; confirming needs none.
+        assert s.covers == 8
         assert s.dithers == 2 && s.mix == 0.0
         assert s.grain == 80 && s.drain == 40
         let saved = load_settings("/p")
@@ -178,14 +158,14 @@ test "true color lifts everything and comes back" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake([.Keep, .Toggle, .Toggle, .Toggle, .Quit])) } {
         assert run(lit(), false, "/p")? == Outcome.Stopped
         let s = FakeControl.look()
-        assert s.paints == 2 && s.covers == 2
+        assert s.covers == 2
         assert_restored(s)
     }
 }
 
-test "a failed paint or cover undoes everything" (seed: u64) {
+test "a failed cover undoes everything" {
     let f = fake([])
-    if seed % 2 == 0 { f.paint_ok = false } else { f.cover_ok = false }
+    f.cover_ok = false
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(f) } {
         assert run(lit(), false, "/p")? == Outcome.Failed
         assert_restored(FakeControl.look())
@@ -198,7 +178,7 @@ test "a taken shortcut changes nothing" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(f) } {
         assert run(lit(), false, "/p")? == Outcome.Failed
         let s = FakeControl.look()
-        assert s.paints == 0 && s.covers == 0
+        assert s.covers == 0
     }
 }
 
@@ -215,13 +195,12 @@ test "a stop file ends the run, and a leftover one doesn't" {
     }
 }
 
-test "reset restores the screen when nothing is running" {
-    let f = fake([])
-    f.tinted = true
-    f.covered = true
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.Process.Test, Screen.Fake(f) } {
+test "reset clears up when nothing is running" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.Process.Test } {
+        assert !running("/p")?
         assert reset("/p")?
-        assert_restored(FakeControl.look())
+        assert !running("/p")?
+        assert !std.sys.Fs.exists("/p/stop")?
     }
 }
 
@@ -292,14 +271,10 @@ test "codes from the panel become events" {
     assert event_of(115, 2) == Event.Set { key: .Dither, value: 2 }
     assert event_of(116, 2) == Event.Set { key: .Dot, value: 2 }
     assert event_of(117, 2) == Event.Set { key: .Strength, value: 2 }
-    assert event_of(118, 1) == Event.Set { key: .Style, value: 1 }
-    assert event_of(119, 2) == Event.Tick
+    assert event_of(118, 2) == Event.Tick
     assert event_of(5, 3) == Event.Pick { mode: .Venous }
     assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
-    assert Settings {}.numbers(0).len() == 20
-    let g = Settings {}
-    g.set(.Style, 1)
-    assert g.style == Style.Gothic && g.numbers(0)[18] == 1 && Settings {}.numbers(0)[18] == 0
+    assert Settings {}.numbers(0).len() == 19
 }
 
 test "every combination stays readable" (seed: u64, mut t: std.Tape) {
@@ -307,11 +282,15 @@ test "every combination stays readable" (seed: u64, mut t: std.Tape) {
         mode: Mode.at(t.pick(4)), dim: t.pick(1000), matte: t.pick(1000), warmth: t.pick(1000)
         grain: t.pick(101), shades: t.pick(2) == 1, levels: [2u64, 4, 8, 16][t.pick(4)], dither: Dither.at(t.pick(4)), strength: t.pick(101)
     }
-    let out = tinted(flat(), s)
-    assert out.r[2] >= 0.5
-    assert out.r[2] - out.r[0] >= 0.35
-    assert out.r[0] <= out.r[1] && out.r[1] <= out.r[2]
-    assert out.r[2] <= 1.0 && out.g[2] <= out.r[2] && out.b[2] <= out.r[2]
+    let out = sheet(s)
+    let ink = out.tint
+    assert ink.r >= 0.5 && ink.r * (1.0 - ink.lift) >= 0.35
+    assert ink.r <= 1.0 && ink.g <= ink.r && ink.b <= ink.r
+    assert out.curve.is_empty() != s.shades
+    if s.shades {
+        assert out.curve.len() == CURVE && out.curve[0] == 0.0 && out.curve[CURVE - 1] > 0.999
+        for i in 1..CURVE { assert out.curve[i] >= out.curve[i - 1] }
+    }
 }
 
 test "grain has one opacity, a steady average and the right size" {
@@ -444,7 +423,7 @@ test "settings from before dithering keep everything else" {
         std.sys.Fs.make_dir_all("/p")?
         std.sys.write_text("/p/settings.json", "{\"on\":true,\"mode\":\"Oxblood\",\"grain\":98,\"shades\":true,\"trusted\":true}")?
         let s = load_settings("/p")
-        assert s.grain == 98 && s.mode == Mode.Venous && s.trusted && s.levels == 16 && s.dither == Dither.Dots && s.dot == 3 && s.style == Style.Lab
+        assert s.grain == 98 && s.mode == Mode.Venous && s.trusted && s.levels == 16 && s.dither == Dither.Dots && s.dot == 3
         std.sys.write_text("/p/settings.json", "{\"grain\":98,\"levels\":4,\"dither\":\"Coarse\"}")?
         let c = load_settings("/p")
         assert c.grain == 98 && c.levels == 4 && c.dither == Dither.Dots
@@ -488,5 +467,14 @@ test "settings from Bloodleaf carry over with the looks' new names" {
         assert s.mode == Mode.Venous && s.grain == 31 && s.on && s.trusted && s.evening.mode == Mode.Plasma
         save_settings("/s/Hemotype", Settings { mode: .Plasma })?
         assert load_settings("/s/Hemotype").mode == Mode.Plasma
+    }
+}
+
+test "settings that still mention the gothic panel load" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h")?
+        std.sys.write_text("/h/settings.json", "{\"on\":true,\"mode\":\"Venous\",\"style\":\"Gothic\",\"grain\":31,\"trusted\":true}")?
+        let s = load_settings("/h")
+        assert s.on && s.trusted && s.mode == Mode.Venous && s.grain == 31
     }
 }

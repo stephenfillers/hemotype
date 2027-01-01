@@ -1,4 +1,4 @@
-// The parts of Hemotype that need AppKit: the sheet over the screen (gray and grain) and the shortcuts.
+// The parts of Hemotype that need AppKit: the sheet over the screen and the shortcuts.
 // All decisions are made in Blood; this file only does as it's told. Main thread only.
 #import "hemotype.h"
 #import <Carbon/Carbon.h>
@@ -64,32 +64,74 @@ static NSColor *tile_pattern(const uint8_t *rgba, uint32_t side, CGFloat scale) 
 }
 @end
 
-// A filter that leaves `keep` (0 to 1) of the color in place, or nil if macOS no longer has it.
-static id drain_filter(double keep) {
+// Filters and layers that change what is behind a window. They're undocumented, so their absence is
+// handled. The display's colour tables could tint and shade too, but they'd change the panel as well.
+static id make_filter(NSString *type) {
     Class filter = NSClassFromString(@"CAFilter");
     SEL make = NSSelectorFromString(@"filterWithType:");
     if (![filter respondsToSelector:make]) return nil;
-    id (*send)(id, SEL, NSString *) = (id (*)(id, SEL, NSString *))[filter methodForSelector:make];
-    id f = send(filter, make, @"colorSaturate");
-    [f setValue:@(keep) forKey:@"inputAmount"];
-    return f;
+    return ((id (*)(id, SEL, NSString *))[filter methodForSelector:make])(filter, make, type);
 }
 
-// A layer that shows whatever is behind the window, for `drain_filter` to work on. The system's own
-// grayscale filter can't be used: it runs after the color tables, so it would gray the tint too.
-// These classes are undocumented, so their absence is handled.
-static CALayer *backdrop_layer(void) {
+// A view that shows whatever is behind it, for filters to work on. Views in one group see the same
+// picture, not each other.
+static NSView *backdrop_view(NSRect frame, NSString *group) {
     Class backdrop = NSClassFromString(@"CABackdropLayer");
     if (!backdrop) return nil;
     CALayer *layer = [backdrop layer];
     [layer setValue:@YES forKey:@"windowServerAware"];
-    [layer setValue:@"hemotype" forKey:@"groupName"];
+    [layer setValue:group forKey:@"groupName"];
     [layer setValue:@1 forKey:@"scale"];
-    return layer;
+    NSView *v = [[NSView alloc] initWithFrame:frame];
+    v.layer = layer;
+    v.wantsLayer = YES;
+    return v;
+}
+
+// Leaves `keep` (0 to 1) of the color in place.
+static id drain_filter(double keep) {
+    id f = make_filter(@"colorSaturate");
+    [f setValue:@(keep) forKey:@"inputAmount"];
+    return f;
+}
+
+// Five numbers for each of red, green, blue and alpha: how much of each it takes, and what's added.
+typedef struct { float m[20]; } Matrix;
+static id matrix_filter(Matrix m) {
+    id f = make_filter(@"colorMatrix");
+    [f setValue:[NSValue valueWithBytes:&m objCType:"{CAColorMatrix=ffffffffffffffffffff}"] forKey:@"inputColorMatrix"];
+    return f;
+}
+
+// The shades and the tint they end up with: red, green and blue for white, then how far black is raised.
+static NSData *g_curve;
+static float g_tint[4];
+
+// Turns each gray level into its tinted shade. With `only` from 0 to 2, just that channel's part.
+static id shade_filter(int only, CGColorSpaceRef space) {
+    const float *curve = g_curve.bytes;
+    size_t n = g_curve.length / sizeof *curve;
+    NSMutableData *row = [NSMutableData dataWithLength:n * 4];
+    uint8_t *to = row.mutableBytes;
+    for (size_t i = 0; i < n; i++) {
+        for (int c = 0; c < 3; c++) {
+            if (only < 0 || only == c) to[4 * i + c] = (uint8_t)lroundf(255 * g_tint[c] * (g_tint[3] + (1 - g_tint[3]) * curve[i]));
+        }
+        to[4 * i + 3] = 255;
+    }
+    CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)row);
+    CGImageRef map = CGImageCreate(n, 1, 8, 32, 4 * n, space, kCGBitmapByteOrderDefault | (CGBitmapInfo)kCGImageAlphaPremultipliedLast, data, NULL, false, kCGRenderingIntentDefault);
+    CGDataProviderRelease(data);
+    id f = map ? make_filter(@"luminanceMap") : nil;
+    [f setValue:(__bridge id)map forKey:@"inputColorMap"];
+    [f setValue:@1 forKey:@"inputAmount"];
+    CGImageRelease(map);
+    return f;
 }
 
 @interface HemotypeSheet : NSPanel
 @property(strong) NSView *under;
+@property(strong) NSArray<NSView *> *finish;  // the shades and the tint, on top
 @property(strong) HemotypePatternView *grain, *dither;
 @property uint32_t ditherVersion;
 @end
@@ -109,7 +151,7 @@ static HemotypeSheet *make_sheet(NSRect frame) {
     p.hidesOnDeactivate = NO;
     p.ignoresMouseEvents = YES;
     p.sharingType = NSWindowSharingNone;
-    p.level = CGWindowLevelForKey(kCGOverlayWindowLevelKey);
+    p.level = SHEET_LEVEL;
     p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                            NSWindowCollectionBehaviorStationary |
                            NSWindowCollectionBehaviorIgnoresCycle |
@@ -117,21 +159,52 @@ static HemotypeSheet *make_sheet(NSRect frame) {
     NSRect inside = NSMakeRect(0, 0, frame.size.width, frame.size.height);
     NSView *content = [[NSView alloc] initWithFrame:inside];
     content.wantsLayer = YES;
-    CALayer *layer = backdrop_layer();
-    if (layer) {
-        p.under = [[NSView alloc] initWithFrame:inside];
-        p.under.layer = layer;
-        p.under.wantsLayer = YES;
-        [content addSubview:p.under];
-    }
+    p.under = backdrop_view(inside, @"hemotype");
+    if (p.under) [content addSubview:p.under];
     p.grain = [[HemotypePatternView alloc] initWithFrame:inside];
     p.grain.pattern = g_pattern;
     [content addSubview:p.grain];
-    p.dither = [[HemotypePatternView alloc] initWithFrame:inside];  // last, just before the color tables
+    p.dither = [[HemotypePatternView alloc] initWithFrame:inside];
     [content addSubview:p.dither];
+    NSMutableArray<NSView *> *finish = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        NSView *v = backdrop_view(inside, @"hemotype finish");
+        if (!v) break;
+        if (i > 0) v.layer.compositingFilter = @"plusL";  // the channels add up
+        [content addSubview:v];
+        [finish addObject:v];
+    }
+    p.finish = finish;
     p.contentView = content;
     [p setFrame:frame display:YES];
     return p;
+}
+
+// Sets the shades and the tint, in one pass if possible. Each pass is a cost to the graphics chip
+// whenever something moves.
+static bool finish_sheet(HemotypeSheet *p, bool gray) {
+    if (p.finish.count != 3) return false;
+    CGColorSpaceRef space = (p.screen ?: NSScreen.mainScreen).colorSpace.CGColorSpace;
+    bool smooth = g_curve.length == 0, split = !smooth && !gray;
+    for (int i = 0; i < 3; i++) {
+        NSView *v = p.finish[i];
+        v.hidden = i > 0 && !split;
+        if (v.hidden) continue;
+        Matrix m = {{[18] = 1}};
+        if (smooth) {
+            for (int c = 0; c < 3; c++) {
+                m.m[5 * c + c] = g_tint[c] * (1 - g_tint[3]);
+                m.m[5 * c + 4] = g_tint[c] * g_tint[3];
+            }
+        } else if (split) {
+            for (int c = 0; c < 3; c++) m.m[5 * c + i] = 1;  // this channel alone, as a gray
+        }
+        id first = smooth || split ? matrix_filter(m) : nil, last = smooth ? nil : shade_filter(split ? i : -1, space);
+        if ((smooth || split) && !first) return false;
+        if (!smooth && !last) return false;
+        v.layer.filters = first && last ? @[first, last] : @[first ?: last];
+    }
+    return true;
 }
 
 static bool adjust_sheet(HemotypeSheet *p, uint32_t drain, uint32_t grain, float mix) {
@@ -152,7 +225,7 @@ static bool adjust_sheet(HemotypeSheet *p, uint32_t drain, uint32_t grain, float
         }
         p.dither.alphaValue = mix;
         p.dither.hidden = mix <= 0;
-        return true;
+        return finish_sheet(p, drain >= 100);
     } @catch (NSException *e) {
         (void)e;
         return false;
@@ -205,6 +278,13 @@ bool hemotype_open(void) {
     }
 }
 
+// macOS gives tooltips a fixed level, which would put the panel's own behind it.
+static void raise_tooltips(void) {
+    for (NSWindow *w in NSApp.windows) {
+        if (w.level < PANEL_LEVEL && [w.className containsString:@"ToolTip"]) w.level = PANEL_LEVEL + 1;
+    }
+}
+
 int32_t hemotype_poll(uint32_t ms) {
     @autoreleasepool {
         if (g_stop) return EV_QUIT;
@@ -215,6 +295,7 @@ int32_t hemotype_poll(uint32_t ms) {
                                               dequeue:YES];
             if (e) [NSApp sendEvent:e];
             [NSApp updateWindows];
+            raise_tooltips();
         }
         if (g_stop) return EV_QUIT;
         g_value = 0;
@@ -229,7 +310,7 @@ int32_t hemotype_poll(uint32_t ms) {
 int32_t hemotype_value(void) { return g_value; }
 
 // SIGALRM's default action ends the process, which works even if the event loop is stuck.
-// macOS then drops the overlay and the colour tables by itself.
+// macOS then drops the sheet by itself.
 void hemotype_deadman(uint32_t seconds) { alarm(seconds); }
 
 bool hemotype_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
@@ -259,8 +340,11 @@ static bool sheets_fit(void) {
     return true;
 }
 
-bool hemotype_cover(uint32_t drain, uint32_t grain, float mix) {
+bool hemotype_cover(uint32_t drain, uint32_t grain, float mix, const float *curve, size_t levels, const float *tint, size_t parts) {
     @autoreleasepool {
+        if (parts != 4) return false;
+        memcpy(g_tint, tint, sizeof g_tint);
+        g_curve = [NSData dataWithBytes:curve length:levels * sizeof *curve];
         if (!g_panels || !g_pattern || (mix > 0 && !g_dither)) return false;
         // Sheets that still fit are adjusted in place: taking them down would flash color.
         if (!sheets_fit()) {

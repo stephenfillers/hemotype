@@ -74,12 +74,10 @@ pub fn parse_on(args: [str]) -> Result<Settings, str> {
     .Ok(o)
 }
 
-priv fn status() needs { Screen, std.sys.Stdio } {
-    let ts = Screen.capture()
-    for i in 0..ts.len() {
-        let last = ts[i].r.len() - 1
-        std.sys.Stdio.eprintln("display ${ts[i].display}: white r=${ts[i].r[last]} g=${ts[i].g[last]} b=${ts[i].b[last]}")
-    }
+priv fn status(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let s = load_settings(dir)
+    let state = if running(dir)? { "running" } else { "not running, so the screen is normal" }
+    std.sys.Stdio.eprintln("hemotype: $state. Saved look: ${s.mode}, ${if s.on { "on" } else { "off" }}")
 }
 
 priv fn preview() needs { std.sys.Stdio } {
@@ -100,7 +98,7 @@ priv fn finish(r: Outcome) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Host, Cg, Screen.Live } {
+    provide { std.sys.Host, Host, Screen.Live } {
         let args = std.os.args()
         let home = std.sys.Env.var("HOME") ?? ""
         if home.is_empty() {
@@ -120,7 +118,7 @@ pub fn main() -> u8 {
                 }
                 "app" => finish(run(load_settings(dir), false, dir)?)
                 "reset" => if reset(dir)? { std.sys.Stdio.eprintln("hemotype: screen restored"); 0 } else { 1 }
-                "status" => { status(); 0 }
+                "status" => { status(dir)?; 0 }
                 "preview" => { preview(); 0 }
                 "help" | "--help" | "-h" => { std.sys.Stdio.eprintln(HELP); 0 }
                 _ => { std.sys.Stdio.eprintln("hemotype: unknown command: $verb. Try hemotype help"); 2 }

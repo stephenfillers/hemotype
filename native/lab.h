@@ -1,18 +1,11 @@
-// The laboratory style of the panel: rendered specimen vials (scene.m) over plain dark cards.
+// The look of the panel: rendered specimen vials (scene.m) over plain dark cards.
 // Drawing only; the controls in panel.m do the rest. Every function draws in flipped coordinates.
 #pragma once
 #import <AppKit/AppKit.h>
 #include <stdbool.h>
 
-// Whether the panel is drawn in this style, or the gothic one.
-bool lab_style(void);
-void lab_use(bool lab);
-
 NSFont *lab_font(CGFloat size, NSFontWeight weight);
 NSColor *lab_ink(CGFloat alpha);
-// How much color the screen is losing, from 0 to 1. Accents grow paler to match, since without
-// color only the brightness tells them apart.
-void lab_drained(CGFloat amount);
 // The accent that goes with a look.
 NSColor *lab_fluid(int look);
 
