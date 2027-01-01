@@ -17,13 +17,19 @@ Needs a Mac with Apple silicon and macOS 15 or later.
 brew install --cask stephenfillers/tap/hemotype
 ```
 
+Without Homebrew, download the zip from the
+[latest release](https://github.com/stephenfillers/hemotype/releases/latest), unzip it and drag Hemotype to
+Applications. To update, do the same with the newer one.
+
 Hemotype isn't signed with an Apple developer certificate, so macOS blocks it the first time. Open it once,
 then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 It uses parts of macOS that Apple doesn't document, so a macOS update could break it. If the screen ever gets
-stuck, `hemotype reset` puts it back to normal.
+stuck, `hemotype reset` puts it back to normal. Without Homebrew, that's
+`/Applications/Hemotype.app/Contents/MacOS/hemotype reset`.
 
-To remove it, with its settings: `brew uninstall --zap --cask hemotype`.
+To remove it, with its settings: `brew uninstall --zap --cask hemotype`. Without Homebrew, quit it, then delete
+the app and `~/Library/Application Support/Hemotype`.
 
 ## Build it yourself
 
