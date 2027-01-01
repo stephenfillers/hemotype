@@ -1,9 +1,9 @@
-namespace bloodleaf
+namespace hemotype
 
-/// The looks Bloodleaf can give the screen, lightest first: an e-ink page, lamplight, embers, and red
+/// The looks Hemotype can give the screen, lightest first: an e-ink page, lamplight, embers, and red
 /// with almost no blue or green. The order matches the tiles in `native/panel.m`.
 @derive(std.Json, Copy, Eq, Show)
-pub enum Mode { Vellum, Gilt, Cinnabar, Oxblood }
+pub enum Mode { Saline, Plasma, Iodine, Venous }
 
 /// What each colour channel is scaled to, and how far black is raised towards it.
 @derive(Copy, Eq, Show)
@@ -23,30 +23,30 @@ pub const PAPER_SHADE: f32 = 0.66
 
 pub fn Mode.parse(s: str) -> Option<Mode> {
     match s {
-        "vellum" | "bone" | "paper" => .Some(.Vellum)
-        "gilt" | "plasma" | "amber" => .Some(.Gilt)
-        "cinnabar" | "rust" | "ember" => .Some(.Cinnabar)
-        "oxblood" | "blood" | "red" => .Some(.Oxblood)
+        "saline" | "vellum" | "bone" | "paper" => .Some(.Saline)
+        "plasma" | "gilt" | "amber" => .Some(.Plasma)
+        "iodine" | "cinnabar" | "rust" | "ember" => .Some(.Iodine)
+        "venous" | "oxblood" | "blood" | "red" => .Some(.Venous)
         _ => .None
     }
 }
 
 pub fn Mode.index(m: Mode) -> u64 {
     match m {
-        .Vellum => 0
-        .Gilt => 1
-        .Cinnabar => 2
-        .Oxblood => 3
+        .Saline => 0
+        .Plasma => 1
+        .Iodine => 2
+        .Venous => 3
     }
 }
 
 /// The look at `i`, or the last one if there aren't that many.
 pub fn Mode.at(i: u64) -> Mode {
     match i {
-        0 => .Vellum
-        1 => .Gilt
-        2 => .Cinnabar
-        _ => .Oxblood
+        0 => .Saline
+        1 => .Plasma
+        2 => .Iodine
+        _ => .Venous
     }
 }
 
@@ -60,10 +60,10 @@ pub fn tint(s: Settings) -> Tint {
     let mode = s.mode
     let dim = s.dim
     let base: Tint = match mode {
-        .Vellum => Tint { r: 0.89, g: 0.875, b: 0.82, lift: 0.11 }
-        .Gilt => Tint { r: 0.90, g: 0.66, b: 0.36, lift: 0.09 }
-        .Cinnabar => Tint { r: 0.86, g: 0.40, b: 0.14, lift: 0.08 }
-        .Oxblood => Tint { r: 0.86, g: 0.13, b: 0.03, lift: 0.07 }
+        .Saline => Tint { r: 0.89, g: 0.875, b: 0.82, lift: 0.11 }
+        .Plasma => Tint { r: 0.90, g: 0.66, b: 0.36, lift: 0.09 }
+        .Iodine => Tint { r: 0.86, g: 0.40, b: 0.14, lift: 0.08 }
+        .Venous => Tint { r: 0.86, g: 0.13, b: 0.03, lift: 0.07 }
     }
     let kept = if dim > MAX_DIM { 100 - MAX_DIM } else { 100 - dim }
     let k: f32 = kept.to_f32() / 100.0

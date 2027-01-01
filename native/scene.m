@@ -7,13 +7,19 @@ static NSString *const SHADER = @R"(
 #include <metal_stdlib>
 using namespace metal;
 
-struct Scene { float width, height, floor, pitch; float lit[4], tilt[4], slope[4], ripple[4]; float drained; int samples; float time; };
+struct Scene { float width, height, floor, pitch; float lit[4], tilt[4], slope[4], ripple[4], stir[4]; float drained; int samples; float time, spread, shift; };
 
-constant float R = 0.33, WALL = 0.034, LEVEL = 1.02;
+constant float R = 0.33, WALL = 0.034, LEVEL = 1.08;
 constant float3 ROOM = float3(0.051, 0.059, 0.067);
-constant float3 GLOW[4] = { float3(1.0, 0.91, 0.74), float3(1.0, 0.60, 0.08), float3(1.0, 0.29, 0.05), float3(0.95, 0.05, 0.08) };
+constant float3 GLOW[4] = { float3(0.96, 0.94, 0.86), float3(1.0, 0.60, 0.08), float3(1.0, 0.29, 0.05), float3(0.95, 0.05, 0.08) };
+// How fast each liquid closes up, from clear to thick, and how many bubbles it holds.
+constant float THICK[4] = { 1.5, 4.4, 5.5, 8.0 };
+constant int BUBBLES[4] = { 18, 6, 3, 0 };
 // The same light after a longer way through the liquid.
-constant float3 DEEP[4] = { float3(0.66, 0.55, 0.38), float3(0.62, 0.25, 0.01), float3(0.50, 0.07, 0.01), float3(0.30, 0.0, 0.02) };
+constant float3 DEEP[4] = { float3(0.60, 0.60, 0.55), float3(0.62, 0.25, 0.01), float3(0.50, 0.07, 0.01), float3(0.30, 0.0, 0.02) };
+
+// Where a vial stands. The app icon spreads them out to show just one.
+static float stand(int i, constant Scene &s) { return (float(i) - 1.5) * s.spread; }
 
 static float2 turn(float2 p, float a) { float c = cos(a), s = sin(a); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
 static float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -59,7 +65,7 @@ static float3 studio(float3 d) {
 static float3 spill(float3 p, float3 n, constant Scene &s) {
     float3 c = 0;
     for (int i = 0; i < 4; i++) {
-        float3 to = float3(i - 1.5, clamp(p.y, 0.2, LEVEL), 0) - p;
+        float3 to = float3(stand(i, s), clamp(p.y, 0.2, LEVEL), 0) - p;
         float d = length(to);
         c += GLOW[i] * s.lit[i] * (0.25 + 0.75 * saturate(dot(n, to / max(d, 1e-3)))) / (1.0 + 5.0 * d * d);
     }
@@ -70,14 +76,14 @@ static float3 backdrop(float3 o, float3 d, constant Scene &s) {
     float3 wall = o + d * ((-1.5 - o.z) / min(d.z, -0.05));
     float3 c = ROOM;
     for (int i = 0; i < 4; i++) {
-        float2 a = float2(wall.x - (i - 1.5), wall.y - clamp(wall.y, 0.2, 0.9));
+        float2 a = float2(wall.x - stand(i, s), wall.y - clamp(wall.y, 0.2, 0.9));
         c += GLOW[i] * s.lit[i] * 0.13 * exp(-dot(a, a) * 2.4);
     }
     if (d.y > -0.001) return c;
     float3 p = o - d * (o.y / d.y);
     float3 f = ROOM * (1.0 + 0.7 * exp(-(p.z - 0.6) * (p.z - 0.6) * 0.9));
     for (int i = 0; i < 4; i++) {
-        float e = max(length(p.xz - float2(i - 1.5, 0)) - R * 0.9, 0.0);
+        float e = max(length(p.xz - float2(stand(i, s), 0)) - R * 0.9, 0.0);
         f *= 1.0 - 0.72 * exp(-e * 9.0);
         f += GLOW[i] * s.lit[i] * (0.24 * exp(-e * 2.8) + 0.34 * exp(-e * 11.0));
         f += GLOW[i] * 0.05 * (1.0 - s.lit[i]) * exp(-e * 9.0);
@@ -85,53 +91,27 @@ static float3 backdrop(float3 o, float3 d, constant Scene &s) {
     return mix(f, c, smoothstep(-0.6, -1.5, p.z));
 }
 
-// The plant. `part` gets 0 for stem and root, 1 for leaf; `at` the place on the leaf.
-static float plant(float3 p, int tank, constant Scene &s, thread float &part, thread float2 &at) {
-    float tall = 0.40 + 0.115 * tank, foot = 0.34, time = s.time;
-    float3 q = p;
-    float up = clamp((q.y - foot) / tall, -0.6, 1.1);
-    // It trails behind when the liquid moves.
-    q.x += 0.025 * sin(up * 3.0 + tank * 2.1 + time * 0.55) * (0.4 + up) + 0.22 * s.slope[tank] * up * abs(up);
-    q.z += 0.02 * cos(up * 2.3 + tank + time * 0.42);
-    float best = length(float3(q.x, q.y - clamp(q.y, foot, foot + tall), q.z)) - mix(0.0095, 0.0045, saturate(up));
-    part = 0;
-    at = 0;
-    for (int i = 0; i < 5; i++) {  // roots
-        float a = i * 2.4 + tank, deep = 0.13 + 0.09 * hash(i + tank * 7.0);
-        float t = clamp((foot - q.y) / deep, 0.0, 1.0);
-        float2 o = float2(cos(a), sin(a)) * (0.09 * sqrt(t) + 0.010 * sin(t * 9.0 + i));
-        best = min(best, 0.7 * (length(float3(q.x - o.x, q.y - clamp(q.y, foot - deep, foot), q.z - o.y)) - 0.005 * (1.2 - t)));
-    }
-    int leaves = 5 + 2 * tank;
-    for (int i = 0; i < leaves; i++) {
-        float k = float(i) / float(leaves - 1);
-        float3 l = q - float3(0, foot + tall * (0.14 + 0.86 * k), 0);
-        float size = mix(0.25, 0.155, k);
-        if (dot(l, l) > (size + 0.1) * (size + 0.1)) { best = min(best, length(l) - size); continue; }
-        l.xz = turn(l.xz, i * 2.39996 + tank * 1.3);
-        l.xy = turn(l.xy, -(mix(0.62, 1.32, k) + 0.05 * sin(time * 0.6 + i * 1.7)));
-        float x = l.x / size, bend = l.y + 0.42 * size * x * x - 0.9 * l.z * l.z / size, inside = clamp(x, 0.0, 1.0);
-        float half_width = size * 0.36 * pow(sin(M_PI_F * pow(inside, 0.72)), 0.85);
-        float d = (length(float3(max(abs(l.z) - half_width, 0.0), bend, (x - inside) * size)) - 0.003) * 0.62;
-        if (d < best) { best = d; part = 1; at = float2(x, l.z / size); }
-    }
-    return best;
+static float noise(float3 p) {
+    float3 c = floor(p), f = p - c;
+    f = f * f * (3.0 - 2.0 * f);
+    float n[8];
+    for (int k = 0; k < 8; k++) n[k] = hash(dot(c + float3(k & 1, k >> 1 & 1, k >> 2), float3(1.0, 57.3, 113.7)));
+    return mix(mix(mix(n[0], n[1], f.x), mix(n[2], n[3], f.x), f.y), mix(mix(n[4], n[5], f.x), mix(n[6], n[7], f.x), f.y), f.z);
 }
-static float plant(float3 p, int tank, constant Scene &s) { float a; float2 b; return plant(p, tank, s, a, b); }
 
-static float3 plant_color(float3 p, float3 d, int i, float3 mid, constant Scene &s) {
-    float part; float2 at;
-    plant(p, i, s, part, at);
-    float2 e = float2(0.003, 0);
-    float3 m = normalize(float3(plant(p + e.xyy, i, s) - plant(p - e.xyy, i, s), plant(p + e.yxy, i, s) - plant(p - e.yxy, i, s),
-                                plant(p + e.yyx, i, s) - plant(p - e.yyx, i, s)) + 1e-6);
-    float3 sun = normalize(float3(-0.5, 0.8, 0.45));
-    float front = saturate(dot(m, sun)), back = saturate(-dot(m, sun));
-    float rib = smoothstep(0.022, 0.006, abs(at.y));
-    float vein = smoothstep(0.10, 0.02, abs(fract((at.x - abs(at.y) * 1.3) * 6.5) - 0.5)) * 0.45;
-    float3 skin = part > 0.5 ? mix(float3(0.17, 0.38, 0.14), float3(0.50, 0.11, 0.14), max(rib, vein)) : float3(0.38, 0.17, 0.14);
-    float3 c = skin * (0.35 + 1.5 * front + 0.75 * back) + skin * 2.0 * spill(p + mid, m, s) * (1.0 - s.lit[i]);
-    return c * (1.0 + 0.7 * s.drained * (1.0 - s.lit[i])) + 0.14 * pow(saturate(dot(reflect(d, m), sun)), 18.0);
+// How light or dark the liquid is at a spot, around 1. Saline is clear, plasma cloudy, iodine still
+// mixing, and venous blood thick and slow. Shaking a vial stirs it.
+static float mixture(int i, float3 p, constant Scene &s) {
+    float t = s.stir[i];
+    if (i == 0) return 1.0;
+    if (i == 1) return 0.62 + 0.50 * noise(p * 5.0 + float3(0, -t * 0.3, t * 0.2)) + 0.28 * noise(p * 11.0 + float3(t * 0.3, 0, 4));
+    if (i == 2) {
+        float3 w = float3(noise(p * 3.6 + float3(0, -t * 0.22, 0)), noise(p * 3.6 + float3(7, t * 0.18, 3)), noise(p * 3.6 + float3(2, 9, t * 0.2)));
+        float v = noise(p * float3(4.0, 2.4, 4.0) + 3.4 * w);
+        return 0.50 + 1.25 * pow(1.0 - abs(2.0 * v - 1.0), 5.0);
+    }
+    float slow = noise(p * float3(2.6, 1.7, 2.6) + float3(0, -t * 0.12, t * 0.07));
+    return 0.66 + 0.55 * slow;
 }
 
 static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant Scene &s) {
@@ -163,7 +143,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
     for (int hop = 0; hop < 11; hop++) {
         // March to the next surface.
         float t = 0;
-        int hit = 0;  // 1 outer glass, 2 inner glass, 3 liquid surface, 4 plant, 5 metal or rubber
+        int hit = 0;  // 1 outer glass, 2 inner glass, 3 liquid surface, 4 metal or rubber
         for (int k = 0; k < 90; k++) {
             float3 p = o + d * t;
             float2 q = float2(length(p.xz), p.y);
@@ -171,16 +151,16 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             if (place == ROOM_AIR) {
                 float a = outside(q), b = solid(q);
                 e = min(a, b);
-                if (e < EPS) { hit = b < a ? 5 : 1; break; }
+                if (e < EPS) { hit = b < a ? 4 : 1; break; }
                 if (p.z < -0.6 || t > 3.0) break;
             } else if (place == GLASS) {
                 float a = -outside(q), b = within(q), c = solid(q);
                 e = min(min(a, b), c);
-                if (e < EPS) { hit = c < EPS ? 5 : a < b ? 1 : 2; break; }
+                if (e < EPS) { hit = c < EPS ? 4 : a < b ? 1 : 2; break; }
             } else {
-                float a = -within(q), b = abs(p.y - surface(p.xz, i, s)) * 0.55, c = plug(q), g = plant(p, i, s);
-                e = min(min(a, b), min(c, g));
-                if (e < EPS) { hit = g < EPS * 1.3 ? 4 : c < EPS ? 5 : b < a ? 3 : 2; break; }
+                float a = -within(q), b = abs(p.y - surface(p.xz, i, s)) * 0.55, c = plug(q);
+                e = min(min(a, b), c);
+                if (e < EPS) { hit = c < EPS ? 4 : b < a ? 3 : 2; break; }
             }
             t += max(e, 0.0006);
         }
@@ -190,8 +170,13 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             float3 m = (from + o) * 0.5;
             float y = m.y / LEVEL;
             float lamp = 0.30 + 0.85 * exp(-y * 2.6) + 0.30 * exp(-abs(1.0 - y) * 7.0);
-            float3 w = m * 4.1 + i * 2.0;
-            lamp *= 1.0 + 0.15 * sin(w.x * 1.3 + 1.7 * sin(w.y * 1.1 - s.time * 0.25) + 9.0 * s.slope[i]) * sin(w.y * 1.7 + w.z + s.time * 0.2);
+            float cloud = 0, sum = 0;
+            for (int k = 0; k < 4; k++) {  // what is nearest shows most
+                float way = (k + 0.5) * min(t, 0.5) / 4.0, weight = exp(-way * THICK[i] * 0.8);
+                cloud += weight * mixture(i, from + d * way, s);
+                sum += weight;
+            }
+            lamp *= cloud / sum;
             // Darker in the middle, where you look through the most of it.
             float core = smoothstep(0.15, 0.62, t);
             float3 deep = DEEP[i], bright = GLOW[i];
@@ -201,13 +186,12 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             float3 light = mix(bright, deep, core * (lit > 0 ? mix(0.9, 0.55, lit) : 0.9)) * lamp;
             light = mix(light, mix(bright, float3(1), 0.4), lit * 0.55 * smoothstep(0.85, 1.25, lamp));
             light *= mix(0.42, 1.18, lit);
-            float murk = 1.0 - exp(-t * mix(5.5, hit == 4 ? 3.2 : 6.5, lit));
-            if (hit == 4) murk *= 0.72;
+            float murk = 1.0 - exp(-t * THICK[i]);
             color += left * light * murk;
             left *= 1.0 - murk;
-            for (int k = 0; k < 6; k++) {  // bubbles
-                float id = k + i * 11.0, size = 0.006 + 0.008 * hash(id), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
-                float rise = fract(hash(id + 3.0) + s.time * (0.03 + 0.03 * hash(id + 5.0)));
+            for (int k = 0; k < BUBBLES[i]; k++) {
+                float id = k + i * 11.0, size = 0.006 + 0.011 * hash(id) * hash(id + 2.0), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
+                float rise = fract(hash(id + 3.0) + s.time * (0.03 + 0.05 * hash(id + 5.0)));
                 float3 b = float3(cos(a) * wide, 0.08 + rise * (LEVEL - 0.13), sin(a) * wide);
                 float along = dot(b - from, d);
                 if (along < 0 || along > t) continue;
@@ -220,8 +204,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             o.xy = turn(o.xy, back); d.xy = turn(d.xy, back);
             return color + left * backdrop(o + mid, d, s);
         }
-        if (hit == 4) return color + left * plant_color(p, d, i, mid, s) * (place == LIQUID ? mix(1.0, 0.35, lit) : 1.0);
-        if (hit == 5) return color + left * fitting(p, d, NORMAL(solid, p), i, mid, s);
+        if (hit == 4) return color + left * fitting(p, d, NORMAL(solid, p), i, mid, s);
         // Cross the surface: some light reflects, the rest bends.
         float3 n;
         float now = place == GLASS ? 1.5 : place == LIQUID ? 1.34 : 1.0, next;
@@ -270,9 +253,9 @@ kernel void render(texture2d<float, access::write> to [[texture(0)]], constant S
     const int N = s.samples;
     for (int k = 0; k < N * N; k++) {
         float2 at = (float2(id) + (float2(k % N, k / N) + 0.5) / N) / size * float2(s.width, s.height);
-        float3 aim = float3((at.x - s.width * 0.5) / s.pitch, (s.floor - at.y) / s.pitch, 0);
-        int i = int(clamp(round(aim.x + 1.5), 0.0, 3.0));
-        float3 mid = float3(i - 1.5, 0, 0), o = aim - d * 0.62, c;
+        float3 aim = float3((at.x - s.width * 0.5) / s.pitch + s.shift, (s.floor - at.y) / s.pitch, 0);
+        int i = int(clamp(round(aim.x / s.spread + 1.5), 0.0, 3.0));
+        float3 mid = float3(stand(i, s), 0, 0), o = aim - d * 0.62, c;
         // The vial rocks on its base, so turn the ray the other way instead.
         float3 own = o - mid, way = d;
         own.xy = turn(own.xy, -s.tilt[i]);
@@ -280,7 +263,7 @@ kernel void render(texture2d<float, access::write> to [[texture(0)]], constant S
         if (abs(own.x) < 0.36 && aim.y > -0.12 && aim.y < 2.2) c = vial(own, way, i, mid, s);
         else c = backdrop(o, d, s);
         for (int j = 0; j < 4; j++) {  // bloom
-            float2 a = max(abs(aim.xy - float2(j - 1.5, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
+            float2 a = max(abs(turn(aim.xy - float2(stand(j, s), 0), -s.tilt[j]) - float2(0, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
             c += GLOW[j] * s.lit[j] * 0.13 * exp(-length(a) * 6.5);
         }
         sum += min(c, 1.0);
@@ -305,7 +288,7 @@ CGImageRef scene_render(Scene s, CGFloat scale) {
         id<MTLFunction> f = [code newFunctionWithName:@"render"];
         if (f) pipeline = [gpu newComputePipelineStateWithFunction:f error:&e];
         if (pipeline) queue = [gpu newCommandQueue];
-        else NSLog(@"Bloodleaf can't draw the vials: %@", e.localizedDescription);
+        else NSLog(@"Hemotype can't draw the vials: %@", e.localizedDescription);
     });
     if (!queue) return NULL;
     NSUInteger w = (NSUInteger)lround(s.width * scale), h = (NSUInteger)lround(s.height * scale);

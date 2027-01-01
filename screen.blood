@@ -1,6 +1,6 @@
-namespace bloodleaf
+namespace hemotype
 
-/// Everything Bloodleaf can do to the screen. Tests swap in `Screen.Fake`.
+/// Everything Hemotype can do to the screen. Tests swap in `Screen.Fake`.
 pub service Screen {
     /// Opens the app connection and shortcuts. `false` if a shortcut couldn't be registered.
     fn open() -> bool
@@ -29,15 +29,15 @@ pub service Screen {
 }
 
 priv extern service Host {
-    fn open() -> bool = "bloodleaf_open"
-    fn deadman(seconds: u32) = "bloodleaf_deadman"
-    fn load_grain(tile: [u8], side: u32) -> bool = "bloodleaf_load_grain"
-    fn load_dither(tile: [u8], side: u32) -> bool = "bloodleaf_load_dither"
-    fn cover(drain: u32, grain: u32, mix: f32) -> bool = "bloodleaf_cover"
-    fn sync(numbers: [i32]) = "bloodleaf_sync"
-    fn value() -> i32 = "bloodleaf_value"
-    fn uncover() = "bloodleaf_uncover"
-    fn poll(ms: u32) -> i32 = "bloodleaf_poll"
+    fn open() -> bool = "hemotype_open"
+    fn deadman(seconds: u32) = "hemotype_deadman"
+    fn load_grain(tile: [u8], side: u32) -> bool = "hemotype_load_grain"
+    fn load_dither(tile: [u8], side: u32) -> bool = "hemotype_load_dither"
+    fn cover(drain: u32, grain: u32, mix: f32) -> bool = "hemotype_cover"
+    fn sync(numbers: [i32]) = "hemotype_sync"
+    fn value() -> i32 = "hemotype_value"
+    fn uncover() = "hemotype_uncover"
+    fn poll(ms: u32) -> i32 = "hemotype_poll"
 }
 
 priv extern service Cg {
@@ -86,13 +86,13 @@ pub layer Screen.Live: Screen needs { Host, Cg } {
     }
 }
 
-/// Reads a code from `native/bloodleaf.h`. Anything unknown or negative is a `Tick`.
+/// Reads a code from `native/hemotype.h`. Anything unknown or negative is a `Tick`.
 pub fn event_of(code: i32, value: i32) -> Event {
     if code < 0 || value < 0 { return .Tick }
     let v = value.to_u64()
     let keys: Vec<Key> = [
         .On, .Look, .Grain, .Matte, .Warmth, .Drain, .Dim, .Shades, .Scheduled,
-        .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook, .Dither, .Dot, .Strength,
+        .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook, .Dither, .Dot, .Strength, .Style,
     ]
     match code {
         1 => .Toggle

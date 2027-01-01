@@ -1,9 +1,10 @@
-// The menu bar icon and the panel under it. Controls show what Blood last sent through bloodleaf_sync
-// and report changes with bloodleaf_push. Dragging is handled one event at a time, never in a nested
+// The menu bar icon and the panel under it. Controls show what Blood last sent through hemotype_sync
+// and report changes with hemotype_push. Dragging is handled one event at a time, never in a nested
 // loop, so the screen keeps up with the sliders.
 //
-// The looks are stained-glass windows and carry the ornament; everything else stays plain.
-#import "bloodleaf.h"
+// There are two styles. In the laboratory (lab.m, scene.m) the looks are vials; in the gothic one they
+// are stained-glass windows, drawn here. The controls are the same.
+#import "hemotype.h"
 #import "logo.h"
 #import "lab.h"
 #import "scene.h"
@@ -14,7 +15,7 @@ static NSStatusItem *g_item;
 static NSPanel *g_window;
 static NSView *g_content;
 
-static NSString *const LOOKS[] = {@"Vellum", @"Gilt", @"Cinnabar", @"Oxblood"};
+static NSString *const LOOKS[] = {@"Saline", @"Plasma", @"Iodine", @"Venous"};
 // Each look's glass, lit from above: the top color, then the bottom.
 static const int GLASS[][2] = {{0xF4ECDC, 0xB9AC94}, {0xF3BC62, 0xA8641C}, {0xDD6A2C, 0x7A2A0E}, {0xF0404A, 0x7E0A12}};
 static NSString *const HOURS[] = {@"Dawn", @"Dusk", @"Night"};
@@ -165,7 +166,7 @@ static NSBezierPath *title(const TitleStep *step, size_t count, CGFloat x, CGFlo
 
 // MARK: controls
 
-@interface BloodleafControl : NSView
+@interface HemotypeControl : NSView
 @property int key;
 @property(copy) NSString *label;
 - (int)shown;
@@ -177,7 +178,7 @@ static NSColor *accent(void) { return g_shown[V_ON] ? lab_fluid(g_shown[V_LOOK])
 // Unlimited shades leave nothing to dither.
 static bool dithers(void) { return g_shown[V_SHADES] && g_shown[V_DITHER]; }
 
-@implementation BloodleafControl
+@implementation HemotypeControl
 - (instancetype)initWithFrame:(NSRect)f key:(int)key label:(NSString *)label {
     if ((self = [super initWithFrame:f])) {
         _key = key;
@@ -193,36 +194,41 @@ static bool dithers(void) { return g_shown[V_SHADES] && g_shown[V_DITHER]; }
 - (void)refresh { self.needsDisplay = YES; }
 - (void)report:(int)value {
     g_shown[self.key] = value;
-    bloodleaf_push(EV_SET + self.key, value);
-    if ([self.superview respondsToSelector:@selector(refresh)]) [(BloodleafControl *)self.superview refresh];
+    hemotype_push(EV_SET + self.key, value);
+    if ([self.superview respondsToSelector:@selector(refresh)]) [(HemotypeControl *)self.superview refresh];
 }
 @end
 
 static bool g_rendered;  // whether this Mac can draw the 3D vials
 
 // A vial's motion: how far it leans, how steeply its liquid stands, and how fast both change.
-typedef struct { double lean, leaning, slope, sloping, ripple; } Motion;
+typedef struct { double lean, leaning, slope, sloping, ripple, stir; } Motion;
+
+// How each liquid moves: how fast it swings back, how soon it rests, and how easily it ripples.
+// Saline is lively, venous blood thick and slow.
+static const struct { double swing, rest, ripple; } LIQUID[] = {{190, 1.0, 0.021}, {150, 1.5, 0.016}, {135, 1.8, 0.014}, {80, 3.4, 0.006}};
 
 // Moves a vial on by `step` seconds. It rocks on its base like a stiff spring; the liquid is a slower
 // one, thrown about by the rocking, and breaks into ripples as it goes.
-static void move_vial(Motion *m, double step) {
+static void move_vial(Motion *m, int look, double step) {
     const double part = 1.0 / 480;
     for (; step > 0; step -= part) {
         double dt = MIN(step, part), pull = -420 * m->lean - 7.5 * m->leaning;
         m->leaning += pull * dt;
         m->lean += m->leaning * dt;
         // Liquid stays level while the glass leans, and lags behind when it jerks.
-        m->sloping += (-150 * (m->slope - 0.9 * m->lean) - 1.5 * m->sloping - 1.5 * pull) * dt;
+        m->sloping += (-LIQUID[look].swing * (m->slope - 0.9 * m->lean) - LIQUID[look].rest * m->sloping - 1.5 * pull) * dt;
         m->slope = MAX(-0.55, MIN(0.55, m->slope + m->sloping * dt));
-        m->ripple += (0.016 * MIN(fabs(m->sloping), 4) - 1.5 * m->ripple) * dt;
+        m->ripple += (LIQUID[look].ripple * MIN(fabs(m->sloping), 4) - 1.5 * m->ripple) * dt;
+        m->stir += (0.5 + 1.6 * MIN(fabs(m->sloping), 4)) * dt;
     }
 }
 
 // The picture of the vials. It moves only while the panel is open.
-@interface BloodleafScene : NSView
+@interface HemotypeScene : NSView
 - (void)shake:(int)vial by:(double)push;
 @end
-@implementation BloodleafScene {
+@implementation HemotypeScene {
     Motion _motion[4];
     float _lit[4];
     NSTimer *_clock;
@@ -235,7 +241,7 @@ static void move_vial(Motion *m, double step) {
     self.needsDisplay = YES;
     if (_clock || !self.window.visible || self.calm) return;
     _last = CACurrentMediaTime();
-    _clock = [NSTimer timerWithTimeInterval:1.0 / 30 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+    _clock = [NSTimer timerWithTimeInterval:1.0 / 60 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSRunLoopCommonModes];
 }
 - (void)shake:(int)vial by:(double)push {
@@ -254,14 +260,15 @@ static void move_vial(Motion *m, double step) {
     _last = now;
     _time += step;
     Scene s = {.width = NSWidth(self.bounds), .height = NSHeight(self.bounds), .floor = LAB_FLOOR - LAB_TOP,
-               .pitch = (WIDTH - 2 * EDGE - 3 * 10) / 4.0 + 10, .drained = g_shown[V_ON] ? g_shown[V_DRAIN] / 100.0 : 0, .samples = _clock ? 2 : 3, .time = 3 + _time};
+               .pitch = (WIDTH - 2 * EDGE - 3 * 10) / 4.0 + 10, .drained = g_shown[V_ON] ? g_shown[V_DRAIN] / 100.0 : 0, .samples = _clock ? 2 : 3, .time = 3 + _time, .spread = 1};
     for (int i = 0; i < 4; i++) {
         float want = g_shown[V_ON] && g_shown[V_LOOK] == i;
         // The lamps fade over, like gas catching.
         _lit[i] = _clock ? want + (_lit[i] - want) * exp(-step * 6) : want;
         s.lit[i] = _lit[i];
-        if (_clock) move_vial(&_motion[i], step); else _motion[i] = (Motion){0};
+        if (_clock) move_vial(&_motion[i], i, step); else _motion[i] = (Motion){.stir = _motion[i].stir};
         s.tilt[i] = _motion[i].lean;
+        s.stir[i] = 5 + _motion[i].stir;
         s.slope[i] = _motion[i].slope;
         s.ripple[i] = MIN(_motion[i].ripple, 0.02);
     }
@@ -282,14 +289,14 @@ static void move_vial(Motion *m, double step) {
     [self title];
 }
 - (void)title {
-    lab_text(@"Bloodleaf", lab_font(17, NSFontWeightSemibold), lab_ink(0.95), NSMakeRect(EDGE - 4, 16, 200, 24), NSTextAlignmentLeft);
+    lab_text(@"Hemotype", lab_font(17, NSFontWeightSemibold), lab_ink(0.95), NSMakeRect(EDGE - 4, 16, 200, 24), NSTextAlignmentLeft);
 }
 @end
 
-@interface BloodleafTile : BloodleafControl
+@interface HemotypeTile : HemotypeControl
 @property int look;
 @end
-@implementation BloodleafTile {
+@implementation HemotypeTile {
     bool _near;  // the pointer is over it
 }
 - (void)updateTrackingAreas {
@@ -301,7 +308,7 @@ static void move_vial(Motion *m, double step) {
 }
 - (void)shake:(double)push {
     for (NSView *v in self.superview.subviews) {
-        if ([v isKindOfClass:BloodleafScene.class]) [(BloodleafScene *)v shake:self.look by:push];
+        if ([v isKindOfClass:HemotypeScene.class]) [(HemotypeScene *)v shake:self.look by:push];
     }
 }
 // The pointer knocks the vial the way it is going.
@@ -386,13 +393,13 @@ static void move_vial(Motion *m, double step) {
 - (BOOL)accessibilityPerformPress { [self report:self.look]; return YES; }
 @end
 
-@interface BloodleafSlider : BloodleafControl
+@interface HemotypeSlider : HemotypeControl
 @property int least, most;
 @end
 // Where a slider's track starts, after its label, and how long it is.
 enum { TRACK = 106, RUN = 150 };
 
-@implementation BloodleafSlider
+@implementation HemotypeSlider
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     CGFloat w = NSWidth(self.bounds), y = NSHeight(self.bounds) / 2, end = TRACK + RUN;
@@ -442,9 +449,9 @@ enum { TRACK = 106, RUN = 150 };
 - (BOOL)accessibilityPerformDecrement { [self nudge:self.most > 10 ? -5 : -1]; return YES; }
 @end
 
-@interface BloodleafSwitch : BloodleafControl
+@interface HemotypeSwitch : HemotypeControl
 @end
-@implementation BloodleafSwitch
+@implementation HemotypeSwitch
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     bool on = self.shown != 0;
@@ -479,16 +486,17 @@ static NSString *clock_text(int minute) {
     return [NSString stringWithFormat:@"%d:%02d %@", h % 12 ? h % 12 : 12, minute % 60, h < 12 ? @"am" : @"pm"];
 }
 
-// A choice from a menu: a start time, a look, the number of shades, or a dither pattern.
-@interface BloodleafPill : BloodleafControl
+// A choice from a menu: a start time, a look, the number of shades, a dither pattern, or the style.
+@interface HemotypePill : HemotypeControl
 @end
-@implementation BloodleafPill
+@implementation HemotypePill
 - (bool)isSchedule { return self.key >= V_DAY_AT && self.key <= V_NIGHT_LOOK; }
 // The value of the menu's line `i`, or -1 past the end.
 - (int)valueAt:(int)i {
     static const int SHADES[] = {0, 16, 8, 4, 2};
     if (self.key == V_SHADES) return i < 5 ? SHADES[i] : -1;
     if (self.key == V_DITHER) return i < 4 ? i : -1;
+    if (self.key == V_STYLE) return i < 2 ? i : -1;
     if (self.key <= V_NIGHT_AT) return i < 48 ? i * 30 : -1;
     return i < 4 ? i : -1;
 }
@@ -500,6 +508,7 @@ static NSString *clock_text(int minute) {
         return v == 2 ? @"2, pure ink" : [NSString stringWithFormat:@"%d", v];
     }
     if (self.key == V_DITHER) return PATTERNS[v & 3];
+    if (self.key == V_STYLE) return v ? @"Gothic" : @"Laboratory";
     return self.key <= V_NIGHT_AT ? clock_text(v) : LOOKS[v & 3];
 }
 - (NSString *)choice { return [self nameOf:self.shown]; }
@@ -537,10 +546,10 @@ static NSString *clock_text(int minute) {
 @end
 
 // "Keep this look" during the trial, and "Quit". `key` is the code to send.
-@interface BloodleafButton : BloodleafControl
+@interface HemotypeButton : HemotypeControl
 @property bool strong;
 @end
-@implementation BloodleafButton
+@implementation HemotypeButton
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     if (lab_style()) { lab_button(self.bounds, self.label, self.strong); return; }
@@ -550,25 +559,25 @@ static NSString *clock_text(int minute) {
     text(self.label, book(14), bone(1), self.bounds, NSTextAlignmentCenter);
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) bloodleaf_push(self.key, 0);
+    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) hemotype_push(self.key, 0);
 }
 - (void)mouseDown:(NSEvent *)e { (void)e; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
-- (BOOL)accessibilityPerformPress { bloodleaf_push(self.key, 0); return YES; }
+- (BOOL)accessibilityPerformPress { hemotype_push(self.key, 0); return YES; }
 @end
 
 // MARK: the panel
 
-@interface BloodleafPanelView : NSView
-@property(strong) BloodleafButton *keep, *quit;
-@property CGFloat slidersTop, menusTop, hoursTop, rowsTop;
+@interface HemotypePanelView : NSView
+@property(strong) HemotypeButton *keep, *quit;
+@property CGFloat slidersTop, menusTop, styleTop, hoursTop, rowsTop;
 @end
-@implementation BloodleafPanelView
+@implementation HemotypePanelView
 - (BOOL)isFlipped { return YES; }
 
 // Adds a slider row at `y` and returns where the next row goes.
 - (CGFloat)addSlider:(int)key name:(NSString *)name tip:(NSString *)tip from:(int)least to:(int)most at:(CGFloat)y {
-    BloodleafSlider *s = [[BloodleafSlider alloc] initWithFrame:NSMakeRect(EDGE, y, WIDTH - 2 * EDGE, 28) key:key label:name];
+    HemotypeSlider *s = [[HemotypeSlider alloc] initWithFrame:NSMakeRect(EDGE, y, WIDTH - 2 * EDGE, 28) key:key label:name];
     s.least = least;
     s.most = most;
     s.toolTip = tip;
@@ -580,12 +589,12 @@ static NSString *clock_text(int minute) {
     const bool lab = lab_style();
     const CGFloat high = lab ? LAB_END - LAB_TILE - 8 : 138;
     CGFloat in = WIDTH - 2 * EDGE, y = lab ? LAB_TILE : PEAK + 98;
-    if (lab) [self addSubview:[[BloodleafScene alloc] initWithFrame:NSMakeRect(4, LAB_TOP, WIDTH - 8, LAB_END - LAB_TOP)]];
-    [self addSubview:[[BloodleafSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, lab ? LAB_TOP + 16 : PEAK + 34, 46, 24) key:V_ON label:@"Bloodleaf"]];
+    if (lab) [self addSubview:[[HemotypeScene alloc] initWithFrame:NSMakeRect(4, LAB_TOP, WIDTH - 8, LAB_END - LAB_TOP)]];
+    [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, lab ? LAB_TOP + 16 : PEAK + 34, 46, 24) key:V_ON label:@"Hemotype"]];
 
     CGFloat tile = (in - 3 * 10) / 4;
     for (int i = 0; i < 4; i++) {
-        BloodleafTile *t = [[BloodleafTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, high)
+        HemotypeTile *t = [[HemotypeTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, high)
                                                   key:V_LOOK label:LOOKS[i]];
         t.look = i;
         [self addSubview:t];
@@ -609,31 +618,36 @@ static NSString *clock_text(int minute) {
     };
     self.menusTop = y;
     for (int i = 0; i < 2; i++) {
-        BloodleafPill *p = [[BloodleafPill alloc] initWithFrame:NSMakeRect(EDGE + TRACK, y, in - TRACK, 26) key:menus[i].key label:menus[i].name];
+        HemotypePill *p = [[HemotypePill alloc] initWithFrame:NSMakeRect(EDGE + TRACK, y, in - TRACK, 26) key:menus[i].key label:menus[i].name];
         p.toolTip = menus[i].tip;
         [self addSubview:p];
         y += 33;
     }
     y = [self addSlider:V_STRENGTH name:@"Dither strength" tip:@"How boldly the pattern shows. Black text on white stays clean" from:0 to:100 at:y];
     y = [self addSlider:V_DOT name:@"Dither size" tip:@"How big the dots or lines are" from:1 to:8 at:y];
-    y += lab ? 17 : 15;
-
+    // The style belongs with the schedule in the laboratory, and above its heading in the gothic one.
+    y += lab ? 17 : 2;
     self.hoursTop = y;
-    y += lab ? 12 : 20;
-    [self addSubview:[[BloodleafSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SCHEDULED label:@"Change look by time of day"]];
+    self.styleTop = y += lab ? 11 : 0;
+    HemotypePill *style = [[HemotypePill alloc] initWithFrame:NSMakeRect(EDGE + TRACK, y, in - TRACK, 26) key:V_STYLE label:@"Panel style"];
+    style.toolTip = @"How this panel looks. It doesn't change your screen";
+    [self addSubview:style];
+    y += lab ? 36 : 48;
+    if (!lab) { self.hoursTop = y; y += 20; }
+    [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SCHEDULED label:@"Change look by time of day"]];
     y += 34;
     self.rowsTop = y;
     for (int i = 0; i < 3; i++) {
-        [self addSubview:[[BloodleafPill alloc] initWithFrame:NSMakeRect(EDGE + 78, y, 102, 26) key:V_DAY_AT + i
+        [self addSubview:[[HemotypePill alloc] initWithFrame:NSMakeRect(EDGE + 78, y, 102, 26) key:V_DAY_AT + i
                                                   label:[HOURS[i] stringByAppendingString:@" starts at"]]];
-        [self addSubview:[[BloodleafPill alloc] initWithFrame:NSMakeRect(EDGE + 188, y, in - 188, 26) key:V_DAY_LOOK + i
+        [self addSubview:[[HemotypePill alloc] initWithFrame:NSMakeRect(EDGE + 188, y, in - 188, 26) key:V_DAY_LOOK + i
                                                   label:[HOURS[i] stringByAppendingString:@" look"]]];
         y += 32;
     }
-    self.keep = [[BloodleafButton alloc] initWithFrame:NSMakeRect(EDGE, 0, in - 84, 32) key:EV_KEEP label:@"Keep this look"];
+    self.keep = [[HemotypeButton alloc] initWithFrame:NSMakeRect(EDGE, 0, in - 84, 32) key:EV_KEEP label:@"Keep this look"];
     self.keep.strong = true;
     [self addSubview:self.keep];
-    self.quit = [[BloodleafButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 74, 0, 74, 32) key:EV_QUIT label:@"Quit"];
+    self.quit = [[HemotypeButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 74, 0, 74, 32) key:EV_QUIT label:@"Quit"];
     [self addSubview:self.quit];
     [self fit];
 }
@@ -642,7 +656,7 @@ static NSString *clock_text(int minute) {
 - (void)fit {
     bool open = g_shown[V_SCHEDULED] != 0;
     CGFloat y = self.rowsTop + (open ? 3 * 32 : 0) + (lab_style() ? 18 : 12), height = y + 32 + (lab_style() ? 18 : 24);
-    for (NSView *v in self.subviews) if ([v isKindOfClass:BloodleafPill.class] && ((BloodleafPill *)v).isSchedule) v.hidden = !open;
+    for (NSView *v in self.subviews) if ([v isKindOfClass:HemotypePill.class] && ((HemotypePill *)v).isSchedule) v.hidden = !open;
     [self.keep setFrameOrigin:NSMakePoint(NSMinX(self.keep.frame), y)];
     [self.quit setFrameOrigin:NSMakePoint(NSMinX(self.quit.frame), y)];
     if (height == NSHeight(self.frame)) return;
@@ -680,6 +694,7 @@ static NSString *clock_text(int minute) {
     lab_group(WIDTH, self.hoursTop, NSMinY(self.keep.frame) - 12);
     NSFont *f = lab_font(13, NSFontWeightRegular);
     NSString *menus[] = {@"Shades of gray", @"Dithering"};
+    lab_text(@"Panel style", f, lab_ink(0.95), NSMakeRect(EDGE, self.styleTop, TRACK, 26), NSTextAlignmentLeft);
     for (int i = 0; i < 2; i++) lab_text(menus[i], f, lab_ink(0.95), NSMakeRect(EDGE, self.menusTop + i * 33, TRACK, 26), NSTextAlignmentLeft);
     for (int i = 0; g_shown[V_SCHEDULED] && i < 3; i++) {
         lab_text(HOURS[i], f, lab_ink(0.95), NSMakeRect(EDGE, self.rowsTop + i * 32, 74, 26), NSTextAlignmentLeft);
@@ -711,7 +726,7 @@ static NSString *clock_text(int minute) {
 
     // The chosen window is the lit one: its color spills onto the wall around it.
     for (NSView *v in self.subviews) {
-        if (![v isKindOfClass:BloodleafTile.class] || ((BloodleafTile *)v).look != g_shown[V_LOOK]) continue;
+        if (![v isKindOfClass:HemotypeTile.class] || ((HemotypeTile *)v).look != g_shown[V_LOOK]) continue;
         NSColor *light = rgb(GLASS[g_shown[V_LOOK] & 3][0]);
         NSPoint mid = NSMakePoint(NSMidX(v.frame), NSMinY(v.frame) + 54);
         NSGradient *glow = [[NSGradient alloc] initWithColorsAndLocations:
@@ -731,6 +746,7 @@ static NSString *clock_text(int minute) {
     heading(@"Alchemy", EDGE, self.slidersTop, in);
     heading(@"Book of Hours", EDGE, self.hoursTop, in);
     NSString *menus[] = {@"Shades of gray", @"Dithering"};
+    text(@"Panel style", book(14), bone(1), NSMakeRect(EDGE, self.styleTop, TRACK, 26), NSTextAlignmentLeft);
     for (int i = 0; i < 2; i++) text(menus[i], book(14), bone(1), NSMakeRect(EDGE, self.menusTop + i * 33, TRACK, 26), NSTextAlignmentLeft);
     for (int i = 0; g_shown[V_SCHEDULED] && i < 3; i++) {
         text(HOURS[i], book(14), bone(1), NSMakeRect(EDGE, self.rowsTop + i * 32, 74, 26), NSTextAlignmentLeft);
@@ -740,43 +756,49 @@ static NSString *clock_text(int minute) {
     }
 }
 
+// Lays everything out again, for the other style.
+- (void)rebuild {
+    for (NSView *v in self.subviews.copy) [v removeFromSuperview];
+    [self build];
+}
+
 - (void)refresh {
     [self fit];
     self.keep.hidden = g_shown[V_TRIAL] == 0;
     self.keep.label = [NSString stringWithFormat:@"Keep this look (%d)", g_shown[V_TRIAL]];
     self.needsDisplay = YES;
     for (NSView *v in self.subviews) {
-        if ([v isKindOfClass:BloodleafScene.class]) [(BloodleafScene *)v follow]; else v.needsDisplay = YES;
+        if ([v isKindOfClass:HemotypeScene.class]) [(HemotypeScene *)v follow]; else v.needsDisplay = YES;
     }
 }
 @end
 
-NSView *bloodleaf_panel_view(void) {
+NSView *hemotype_panel_view(void) {
     if (!g_content) {
-        BloodleafPanelView *v = [[BloodleafPanelView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, 100)];
+        HemotypePanelView *v = [[HemotypePanelView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, 100)];
         [v build];
         g_content = v;
     }
     return g_content;
 }
 
-@interface BloodleafWindow : NSPanel
+@interface HemotypeWindow : NSPanel
 @end
-@implementation BloodleafWindow
+@implementation HemotypeWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (void)cancelOperation:(id)sender { (void)sender; [self orderOut:nil]; }
 - (void)keyDown:(NSEvent *)e { if (e.keyCode == 53) [self orderOut:nil]; else [super keyDown:e]; }
 @end
 
-@interface BloodleafMenu : NSObject
+@interface HemotypeMenu : NSObject
 @end
-@implementation BloodleafMenu
+@implementation HemotypeMenu
 - (void)clicked:(id)sender {
     (void)sender;
     if (g_window.visible) { [g_window orderOut:nil]; return; }
-    NSView *view = bloodleaf_panel_view();
+    NSView *view = hemotype_panel_view();
     if (!g_window) {
-        g_window = [[BloodleafWindow alloc] initWithContentRect:view.frame
+        g_window = [[HemotypeWindow alloc] initWithContentRect:view.frame
                                                  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                    backing:NSBackingStoreBuffered defer:NO];
         g_window.releasedWhenClosed = NO;
@@ -793,10 +815,10 @@ NSView *bloodleaf_panel_view(void) {
     NSRect b = bar.frame, room = (bar.screen ?: NSScreen.mainScreen).visibleFrame;
     CGFloat x = MIN(MAX(NSMidX(b) - WIDTH / 2.0, NSMinX(room) + 8), NSMaxX(room) - WIDTH - 8);
     g_peak = MIN(MAX(NSMidX(b) - x, 48), WIDTH - 48);
-    [(BloodleafPanelView *)view refresh];
+    [(HemotypePanelView *)view refresh];
     [g_window setFrameTopLeftPoint:NSMakePoint(x, NSMinY(b) - 1)];
     [g_window makeKeyAndOrderFront:nil];
-    if (lab_style()) [(BloodleafPanelView *)view refresh];  // now that it shows, the vials can move
+    if (lab_style()) [(HemotypePanelView *)view refresh];  // now that it shows, the vials can move
     [g_window invalidateShadow];
 }
 @end
@@ -812,13 +834,13 @@ static NSImage *bar_icon(void) {
     return i;
 }
 
-void bloodleaf_menu_open(void) {
-    static BloodleafMenu *menu;
-    menu = [BloodleafMenu new];
+void hemotype_menu_open(void) {
+    static HemotypeMenu *menu;
+    menu = [HemotypeMenu new];
     g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     g_item.button.image = bar_icon();
-    g_item.button.toolTip = @"Bloodleaf";
-    g_item.button.accessibilityLabel = @"Bloodleaf";
+    g_item.button.toolTip = @"Hemotype";
+    g_item.button.accessibilityLabel = @"Hemotype";
     g_item.button.target = menu;
     g_item.button.action = @selector(clicked:);
     [g_item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
@@ -826,12 +848,16 @@ void bloodleaf_menu_open(void) {
                                            handler:^(NSEvent *e) { (void)e; [g_window orderOut:nil]; }];
 }
 
-void bloodleaf_sync(const int32_t *values, size_t n) {
+void hemotype_sync(const int32_t *values, size_t n) {
     @autoreleasepool {
         if (n != V_COUNT) return;
         bool icon = g_shown[V_ON] != values[V_ON];
         memcpy(g_shown, values, sizeof g_shown);
+        // Only here, never while a control is still handling the click that asked for it.
+        bool lab = values[V_STYLE] == 0, other = lab != lab_style();
+        lab_use(lab);
+        if (other && g_content) [(HemotypePanelView *)g_content rebuild];
         if (icon) g_item.button.image = bar_icon();
-        if (g_window.visible) [(BloodleafPanelView *)g_content refresh];
+        if (g_window.visible) [(HemotypePanelView *)g_content refresh];
     }
 }

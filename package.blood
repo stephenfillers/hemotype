@@ -1,11 +1,11 @@
-/// Bloodleaf: a paper-like screen for macOS.
+/// Hemotype: a paper-like screen for macOS.
 Package {
-    name: "bloodleaf"
+    name: "hemotype"
     version: "0.1.0"
-    entry: "bloodleaf.main"
+    entry: "hemotype.main"
     ffi: Ffi {
         symbols: [
-            "bloodleaf_*",
+            "hemotype_*",
             "CGGetActiveDisplayList",
             "CGDisplayGammaTableCapacity",
             "CGGetDisplayTransferByTable",

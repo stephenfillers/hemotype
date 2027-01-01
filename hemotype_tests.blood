@@ -1,4 +1,4 @@
-namespace bloodleaf
+namespace hemotype
 
 struct FakeState {
     script: Vec<Event>
@@ -154,7 +154,7 @@ test "each change touches only what it has to" {
         .Set { key: .Grain, value: 80 },
         .Set { key: .Dim, value: 10 },
         .Set { key: .Drain, value: 40 },
-        .Pick { mode: .Oxblood },
+        .Pick { mode: .Venous },
         .Set { key: .Dither, value: 2 },
         .Shades,
         .DisplaysChanged,
@@ -170,7 +170,7 @@ test "each change touches only what it has to" {
         assert s.dithers == 2 && s.mix == 0.0
         assert s.grain == 80 && s.drain == 40
         let saved = load_settings("/p")
-        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Oxblood && !saved.shades && saved.dither == Dither.Woven
+        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Venous && !saved.shades && saved.dither == Dither.Woven
     }
 }
 
@@ -229,7 +229,7 @@ test "no change of settings extends a trial" (seed: u64, mut t: std.Tape) {
     let s = Session.start(lit(), false, 0)
     for _ in 0..20u64 {
         let e: Event = match t.pick(5) {
-            0 => .Pick { mode: .Oxblood }
+            0 => .Pick { mode: .Venous }
             1 => .Set { key: .Dim, value: t.pick(99) }
             2 => .DisplaysChanged
             3 => .Shades
@@ -244,43 +244,43 @@ test "no change of settings extends a trial" (seed: u64, mut t: std.Tape) {
 
 test "the schedule follows the day and wraps past midnight" {
     let s = Settings {}
-    assert s.slot_at(420).mode == Mode.Vellum
-    assert s.slot_at(1079).mode == Mode.Vellum
-    assert s.slot_at(1080).mode == Mode.Gilt
-    assert s.slot_at(1320).mode == Mode.Cinnabar
-    assert s.slot_at(0).mode == Mode.Cinnabar
-    assert s.slot_at(419).mode == Mode.Cinnabar
+    assert s.slot_at(420).mode == Mode.Saline
+    assert s.slot_at(1079).mode == Mode.Saline
+    assert s.slot_at(1080).mode == Mode.Plasma
+    assert s.slot_at(1320).mode == Mode.Iodine
+    assert s.slot_at(0).mode == Mode.Iodine
+    assert s.slot_at(419).mode == Mode.Iodine
 }
 
 test "a look picked by hand lasts until the next part of the day" {
     let s = Session.start(Settings { on: true, scheduled: true }, true, 0)
     let _ = s.step(.Tick, 0, 1000)
-    assert s.set.mode == Mode.Vellum
-    let _ = s.step(.Pick { mode: .Oxblood }, 0, 1001)
+    assert s.set.mode == Mode.Saline
+    let _ = s.step(.Pick { mode: .Venous }, 0, 1001)
     let _ = s.step(.Tick, 0, 1079)
-    assert s.set.mode == Mode.Oxblood
+    assert s.set.mode == Mode.Venous
     let _ = s.step(.Tick, 0, 1080)
-    assert s.set.mode == Mode.Gilt
+    assert s.set.mode == Mode.Plasma
 }
 
 test "turning the schedule on applies it at once, without switching the screen on" {
-    let s = Session.start(Settings { mode: .Oxblood }, true, 0)
+    let s = Session.start(Settings { mode: .Venous }, true, 0)
     let _ = s.step(.Set { key: .Scheduled, value: 1 }, 0, 1100)
-    assert s.set.mode == Mode.Gilt && !s.set.on
+    assert s.set.mode == Mode.Plasma && !s.set.on
     let _ = s.step(.Set { key: .EveningLook, value: 3 }, 0, 1101)
-    assert s.set.mode == Mode.Oxblood
+    assert s.set.mode == Mode.Venous
 }
 
 test "settings survive saving, and a damaged or wild file is made safe" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/p")?
         assert load_settings("/p") == Settings {}
-        let s = Settings { on: true, mode: .Cinnabar, grain: 7, scheduled: true, trusted: true }
+        let s = Settings { on: true, mode: .Iodine, grain: 7, scheduled: true, trusted: true }
         save_settings("/p", s)?
         assert load_settings("/p") == s
         std.sys.write_text("/p/settings.json", "{oops")?
         assert load_settings("/p") == Settings {}
-        save_settings("/p", Settings { dim: 5000, grain: 900, night: Slot { minute: 99999, mode: .Vellum } })?
+        save_settings("/p", Settings { dim: 5000, grain: 900, night: Slot { minute: 99999, mode: .Saline } })?
         let wild = load_settings("/p")
         assert wild.dim == MAX_DIM && wild.grain == 100 && wild.night.minute < DAY_MINUTES
     }
@@ -292,10 +292,14 @@ test "codes from the panel become events" {
     assert event_of(115, 2) == Event.Set { key: .Dither, value: 2 }
     assert event_of(116, 2) == Event.Set { key: .Dot, value: 2 }
     assert event_of(117, 2) == Event.Set { key: .Strength, value: 2 }
-    assert event_of(118, 2) == Event.Tick
-    assert event_of(5, 3) == Event.Pick { mode: .Oxblood }
+    assert event_of(118, 1) == Event.Set { key: .Style, value: 1 }
+    assert event_of(119, 2) == Event.Tick
+    assert event_of(5, 3) == Event.Pick { mode: .Venous }
     assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
-    assert Settings {}.numbers(0).len() == 19
+    assert Settings {}.numbers(0).len() == 20
+    let g = Settings {}
+    g.set(.Style, 1)
+    assert g.style == Style.Gothic && g.numbers(0)[18] == 1 && Settings {}.numbers(0)[18] == 0
 }
 
 test "every combination stays readable" (seed: u64, mut t: std.Tape) {
@@ -326,9 +330,9 @@ test "grain has one opacity, a steady average and the right size" {
 
 test "options" {
     let .Ok(o) = parse_on(["red", "--dim", "20", "--grain", "0", "--no-shades", "--no-gray"]) else { assert false; return }
-    assert o.mode == Mode.Oxblood && o.dim == 20 && o.grain == 0 && o.drain == 0 && !o.shades && o.on
+    assert o.mode == Mode.Venous && o.dim == 20 && o.grain == 0 && o.drain == 0 && !o.shades && o.on
     let .Ok(plain) = parse_on(["ember"]) else { assert false; return }
-    assert plain.mode == Mode.Cinnabar && plain.shades
+    assert plain.mode == Mode.Iodine && plain.shades
     assert parse_on(["--dim", "41"]).is_err()
     assert parse_on(["--dim"]).is_err()
     assert parse_on(["--grain", "101"]).is_err()
@@ -440,7 +444,7 @@ test "settings from before dithering keep everything else" {
         std.sys.Fs.make_dir_all("/p")?
         std.sys.write_text("/p/settings.json", "{\"on\":true,\"mode\":\"Oxblood\",\"grain\":98,\"shades\":true,\"trusted\":true}")?
         let s = load_settings("/p")
-        assert s.grain == 98 && s.mode == Mode.Oxblood && s.trusted && s.levels == 16 && s.dither == Dither.Dots && s.dot == 3
+        assert s.grain == 98 && s.mode == Mode.Venous && s.trusted && s.levels == 16 && s.dither == Dither.Dots && s.dot == 3 && s.style == Style.Lab
         std.sys.write_text("/p/settings.json", "{\"grain\":98,\"levels\":4,\"dither\":\"Coarse\"}")?
         let c = load_settings("/p")
         assert c.grain == 98 && c.levels == 4 && c.dither == Dither.Dots
@@ -452,8 +456,8 @@ test "settings saved under any old look name still load" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/p")?
         for r in RENAMED {
-            save_settings("/p", Settings { on: true, mode: .Oxblood, grain: 60, trusted: true })?
-            let file = std.sys.Fs.read_text("/p/settings.json")?.replace("\"Oxblood\"", "\"${r.old}\"")
+            save_settings("/p", Settings { on: true, mode: .Venous, grain: 60, trusted: true })?
+            let file = std.sys.Fs.read_text("/p/settings.json")?.replace("\"Venous\"", "\"${r.old}\"")
             std.sys.write_text("/p/settings.json", file)?
             let s = load_settings("/p")
             assert s.grain == 60 && s.on && s.trusted
@@ -465,12 +469,24 @@ test "settings saved under any old look name still load" {
 test "settings from when the app was called Pulp are used until there are new ones" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/s/Pulp")?
-        std.sys.Fs.make_dir_all("/s/Bloodleaf")?
-        let old = Settings { mode: .Cinnabar, grain: 71, trusted: true }
+        std.sys.Fs.make_dir_all("/s/Hemotype")?
+        let old = Settings { mode: .Iodine, grain: 71, trusted: true }
         save_settings("/s/Pulp", old)?
-        assert load_settings("/s/Bloodleaf") == old
-        save_settings("/s/Bloodleaf", Settings { grain: 12 })?
-        assert load_settings("/s/Bloodleaf").grain == 12
+        assert load_settings("/s/Hemotype") == old
+        save_settings("/s/Hemotype", Settings { grain: 12 })?
+        assert load_settings("/s/Hemotype").grain == 12
         assert load_settings("/s/Pulp") == old
+    }
+}
+
+test "settings from Bloodleaf carry over with the looks' new names" {
+    provide { std.sys.MemFs } {
+        for d in ["/s/Pulp", "/s/Bloodleaf", "/s/Hemotype"] { std.sys.Fs.make_dir_all(d)? }
+        save_settings("/s/Pulp", Settings { grain: 1 })?
+        std.sys.write_text("/s/Bloodleaf/settings.json", "{\"on\":true,\"mode\":\"Oxblood\",\"grain\":31,\"evening\":{\"minute\":1080,\"mode\":\"Gilt\"},\"trusted\":true}")?
+        let s = load_settings("/s/Hemotype")
+        assert s.mode == Mode.Venous && s.grain == 31 && s.on && s.trusted && s.evening.mode == Mode.Plasma
+        save_settings("/s/Hemotype", Settings { mode: .Plasma })?
+        assert load_settings("/s/Hemotype").mode == Mode.Plasma
     }
 }

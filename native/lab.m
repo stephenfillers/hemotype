@@ -3,14 +3,9 @@
 
 static const int ACCENT[] = {0xE2D2AA, 0xFFAE2B, 0xFF6A2C, 0xF02A42};
 
-bool lab_style(void) {
-    static int lab = -1;
-    if (lab < 0) {
-        const char *s = getenv("BLOODLEAF_STYLE");
-        lab = s && !strcmp(s, "lab");
-    }
-    return lab;
-}
+static bool g_lab = true;
+bool lab_style(void) { return g_lab; }
+void lab_use(bool lab) { g_lab = lab; }
 
 static CGFloat g_drained;
 void lab_drained(CGFloat amount) { g_drained = amount; }

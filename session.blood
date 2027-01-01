@@ -1,6 +1,6 @@
-namespace bloodleaf
+namespace hemotype
 
-/// Something that happened while Bloodleaf was waiting.
+/// Something that happened while Hemotype was waiting.
 @derive(Copy, Eq, Show)
 pub enum Event { Tick, Toggle, Keep, Quit, DisplaysChanged, Shades, Pick { mode: Mode }, Set { key: Key, value: u64 } }
 

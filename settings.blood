@@ -1,14 +1,20 @@
-namespace bloodleaf
+namespace hemotype
 
 /// A time of day, in minutes after midnight, and the look that starts then.
 @derive(std.Json, Copy, Eq, Show)
 pub struct Slot { pub minute: u64, pub mode: Mode }
 
+/// How the panel itself looks.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Style { Lab, Gothic }
+
+pub fn Style.index(s: Style) -> u64 { if s == Style.Lab { 0 } else { 1 } }
+
 /// Everything the panel can change. Saved between launches. Amounts are percentages.
 @derive(std.Json, Copy, Eq, Show)
 pub struct Settings {
     pub on: bool = false
-    pub mode: Mode = Mode.Vellum
+    pub mode: Mode = Mode.Saline
     pub grain: u64 = 50
     pub matte: u64 = 50
     pub warmth: u64 = 100
@@ -21,17 +27,18 @@ pub struct Settings {
     /// How wide each dither dot is, in pixels.
     pub dot: u64 = 3
     pub strength: u64 = 60
+    pub style: Style = Style.Lab
     pub scheduled: bool = false
-    pub day: Slot = Slot { minute: 420, mode: Mode.Vellum }
-    pub evening: Slot = Slot { minute: 1080, mode: Mode.Gilt }
-    pub night: Slot = Slot { minute: 1320, mode: Mode.Cinnabar }
+    pub day: Slot = Slot { minute: 420, mode: Mode.Saline }
+    pub evening: Slot = Slot { minute: 1080, mode: Mode.Plasma }
+    pub night: Slot = Slot { minute: 1320, mode: Mode.Iodine }
     /// Set once a look has been confirmed, after which the 30-second trial is skipped.
     pub trusted: bool = false
 }
 
-/// One thing on the panel. The order matches `V_*` in `native/bloodleaf.h`.
+/// One thing on the panel. The order matches `V_*` in `native/hemotype.h`.
 @derive(Copy, Eq, Show)
-pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength }
+pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength, Style }
 
 pub const DAY_MINUTES: u64 = 1440
 
@@ -80,6 +87,7 @@ pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
         .Dither => s.dither = Dither.at(v)
         .Dot => s.dot = v
         .Strength => s.strength = v
+        .Style => s.style = if v == 0 { .Lab } else { .Gothic }
     }
     s = s.safe()
 }
@@ -109,30 +117,36 @@ pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
     let all: Vec<u64> = [
         on, s.mode.index(), s.grain, s.matte, s.warmth, s.drain, s.dim, shades, scheduled,
         s.day.minute, s.evening.minute, s.night.minute,
-        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength, trial,
+        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength, s.style.index(), trial,
     ]
     [x.to_i32() for x in all]
 }
 
 priv fn settings_path(dir: str) -> str { std.path.join(dir, "settings.json") }
 
-/// The saved settings, or the defaults if there are none or the file can't be read.
 struct Renamed { old: str, new: str }
 
-const RENAMED: [Renamed; 7] = [
-    Renamed { old: "Bone", new: "Vellum" },
-    Renamed { old: "Plasma", new: "Gilt" },
-    Renamed { old: "Candle", new: "Gilt" },
-    Renamed { old: "Rust", new: "Cinnabar" },
-    Renamed { old: "Hellfire", new: "Cinnabar" },
-    Renamed { old: "Blood", new: "Oxblood" },
-    Renamed { old: "Vampire", new: "Oxblood" },
+/// Every name a look has had before. "Plasma" isn't here: it meant the same look the first time.
+const RENAMED: [Renamed; 10] = [
+    Renamed { old: "Bone", new: "Saline" },
+    Renamed { old: "Vellum", new: "Saline" },
+    Renamed { old: "Candle", new: "Plasma" },
+    Renamed { old: "Gilt", new: "Plasma" },
+    Renamed { old: "Rust", new: "Iodine" },
+    Renamed { old: "Hellfire", new: "Iodine" },
+    Renamed { old: "Cinnabar", new: "Iodine" },
+    Renamed { old: "Blood", new: "Venous" },
+    Renamed { old: "Vampire", new: "Venous" },
+    Renamed { old: "Oxblood", new: "Venous" },
 ]
 
+/// The saved settings, or the defaults if there are none or the file can't be read.
 pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
-    // The app was called Pulp at first; its settings are picked up the first time.
-    let text = std.sys.Fs.read_text(settings_path(dir)) ?? (std.sys.Fs.read_text(std.path.normalize(std.path.join(dir, "../Pulp/settings.json"))) ?? "")
-    // Files from before the looks were renamed still hold the old names.
+    // The app was called Pulp, then Bloodleaf. Until it has settings of its own, the newest are used.
+    let text = ""
+    for from in [dir.clone(), std.path.normalize(std.path.join(dir, "../Bloodleaf")), std.path.normalize(std.path.join(dir, "../Pulp"))] {
+        if text.is_empty() { text = std.sys.Fs.read_text(settings_path(from)) ?? "" }
+    }
     for r in RENAMED { text = text.replace("\"${r.old}\"", "\"${r.new}\"") }
     // Dots used to come in two fixed sizes.
     text = text.replace("\"Fine\"", "\"Dots\"").replace("\"Coarse\"", "\"Dots\"")

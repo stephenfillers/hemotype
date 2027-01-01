@@ -4,8 +4,9 @@
 #import <AppKit/AppKit.h>
 #include <stdbool.h>
 
-// True when Bloodleaf was started with BLOODLEAF_STYLE=lab.
+// Whether the panel is drawn in this style, or the gothic one.
 bool lab_style(void);
+void lab_use(bool lab);
 
 NSFont *lab_font(CGFloat size, NSFontWeight weight);
 NSColor *lab_ink(CGFloat alpha);

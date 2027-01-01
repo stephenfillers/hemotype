@@ -108,31 +108,19 @@ void draw_logo(NSRect box, bool lit) {
 }
 
 void draw_bar_logo(bool lit) {
-    NSRect r = NSMakeRect(3, 1.5, 12, 14.5);
     NSColor *black = NSColor.blackColor;
-    trace(stem(r), 1.5, black);
-    if (!lit) {
-        trace(blade(NSInsetRect(r, 0.5, 0.5)), 1.3, black);
-        NSBezierPath *rib = [NSBezierPath bezierPath];
-        [rib moveToPoint:in(r, 0, 1)];
-        [rib lineToPoint:in(r, 0, 0.45)];
-        trace(rib, 1.2, black);
-        return;
-    }
-    // Lit: a solid leaf with the midrib and one pair of veins cut out. More would blur at this size.
     [black set];
-    [blade(r) fill];
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationDestinationOut;
-    NSBezierPath *rib = [NSBezierPath bezierPath];
-    [rib moveToPoint:in(r, 0, 0.88)];
-    [rib lineToPoint:in(r, 0.01, 0.34)];
-    trace(rib, 1.1, black);
-    for (int side = -1; side <= 1; side += 2) {
-        NSBezierPath *p = [NSBezierPath bezierPath];
-        [p moveToPoint:in(r, 0, 0.74)];
-        [p lineToPoint:in(r, side * 0.27, 0.53)];
-        trace(p, 1.1, black);
-    }
-    [NSGraphicsContext restoreGraphicsState];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5.25, 1, 7.5, 3.25) xRadius:1 yRadius:1] fill];
+    NSBezierPath *glass = [NSBezierPath bezierPath];
+    [glass moveToPoint:NSMakePoint(7, 4.2)];
+    [glass lineToPoint:NSMakePoint(7, 5.6)];
+    [glass curveToPoint:NSMakePoint(4.5, 8.6) controlPoint1:NSMakePoint(7, 6.8) controlPoint2:NSMakePoint(4.5, 7)];
+    [glass lineToPoint:NSMakePoint(4.5, 16.6)];
+    [glass appendBezierPathWithArcFromPoint:NSMakePoint(4.5, 18.6) toPoint:NSMakePoint(9, 18.6) radius:2];
+    [glass appendBezierPathWithArcFromPoint:NSMakePoint(13.5, 18.6) toPoint:NSMakePoint(13.5, 12) radius:2];
+    [glass lineToPoint:NSMakePoint(13.5, 8.6)];
+    [glass curveToPoint:NSMakePoint(11, 5.6) controlPoint1:NSMakePoint(13.5, 7) controlPoint2:NSMakePoint(11, 6.8)];
+    [glass lineToPoint:NSMakePoint(11, 4.2)];
+    trace(glass, 1.3, black);
+    if (lit) [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6.1, 11, 5.8, 6) xRadius:0.8 yRadius:0.8] fill];
 }

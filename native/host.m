@@ -1,6 +1,6 @@
-// The parts of Bloodleaf that need AppKit: the sheet over the screen (gray and grain) and the shortcuts.
+// The parts of Hemotype that need AppKit: the sheet over the screen (gray and grain) and the shortcuts.
 // All decisions are made in Blood; this file only does as it's told. Main thread only.
-#import "bloodleaf.h"
+#import "hemotype.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #include <signal.h>
@@ -12,12 +12,12 @@ static volatile sig_atomic_t g_stop;
 static Report g_queue[64];
 static uint32_t g_head, g_tail;
 static int32_t g_value;
-static NSMutableArray<NSPanel *> *g_panels;  // one BloodleafSheet per display
+static NSMutableArray<NSPanel *> *g_panels;  // one HemotypeSheet per display
 static NSColor *g_pattern;
 static NSData *g_dither;
 static uint32_t g_dither_side, g_dither_version;
 
-void bloodleaf_push(int32_t code, int32_t value) {
+void hemotype_push(int32_t code, int32_t value) {
     // A slider reports many values in a row; only the newest matters.
     if (g_tail != g_head && code >= EV_SET && g_queue[(g_tail - 1) % 64].code == code) {
         g_queue[(g_tail - 1) % 64].value = value;
@@ -34,7 +34,7 @@ static OSStatus on_hotkey(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof key,
                           NULL, &key) == noErr) {
         // The low byte is the code and the rest is its value.
-        bloodleaf_push((int32_t)(key.id & 0xff), (int32_t)(key.id >> 8));
+        hemotype_push((int32_t)(key.id & 0xff), (int32_t)(key.id >> 8));
     }
     return noErr;
 }
@@ -54,10 +54,10 @@ static NSColor *tile_pattern(const uint8_t *rgba, uint32_t side, CGFloat scale) 
 }
 
 // Fills itself with a repeating pattern.
-@interface BloodleafPatternView : NSView
+@interface HemotypePatternView : NSView
 @property(strong) NSColor *pattern;
 @end
-@implementation BloodleafPatternView
+@implementation HemotypePatternView
 - (void)drawRect:(NSRect)dirty {
     [self.pattern set];
     NSRectFillUsingOperation(dirty, NSCompositingOperationSourceOver);
@@ -83,21 +83,21 @@ static CALayer *backdrop_layer(void) {
     if (!backdrop) return nil;
     CALayer *layer = [backdrop layer];
     [layer setValue:@YES forKey:@"windowServerAware"];
-    [layer setValue:@"bloodleaf" forKey:@"groupName"];
+    [layer setValue:@"hemotype" forKey:@"groupName"];
     [layer setValue:@1 forKey:@"scale"];
     return layer;
 }
 
-@interface BloodleafSheet : NSPanel
+@interface HemotypeSheet : NSPanel
 @property(strong) NSView *under;
-@property(strong) BloodleafPatternView *grain, *dither;
+@property(strong) HemotypePatternView *grain, *dither;
 @property uint32_t ditherVersion;
 @end
-@implementation BloodleafSheet
+@implementation HemotypeSheet
 @end
 
-static BloodleafSheet *make_sheet(NSRect frame) {
-    BloodleafSheet *p = [[BloodleafSheet alloc]
+static HemotypeSheet *make_sheet(NSRect frame) {
+    HemotypeSheet *p = [[HemotypeSheet alloc]
         initWithContentRect:frame
                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                     backing:NSBackingStoreBuffered
@@ -124,17 +124,17 @@ static BloodleafSheet *make_sheet(NSRect frame) {
         p.under.wantsLayer = YES;
         [content addSubview:p.under];
     }
-    p.grain = [[BloodleafPatternView alloc] initWithFrame:inside];
+    p.grain = [[HemotypePatternView alloc] initWithFrame:inside];
     p.grain.pattern = g_pattern;
     [content addSubview:p.grain];
-    p.dither = [[BloodleafPatternView alloc] initWithFrame:inside];  // last, just before the color tables
+    p.dither = [[HemotypePatternView alloc] initWithFrame:inside];  // last, just before the color tables
     [content addSubview:p.dither];
     p.contentView = content;
     [p setFrame:frame display:YES];
     return p;
 }
 
-static bool adjust_sheet(BloodleafSheet *p, uint32_t drain, uint32_t grain, float mix) {
+static bool adjust_sheet(HemotypeSheet *p, uint32_t drain, uint32_t grain, float mix) {
     @try {
         if (drain > 0) {
             id f = drain_filter(1.0 - MIN(drain, 100u) / 100.0);
@@ -164,7 +164,7 @@ static void close_panels(void) {
     [g_panels removeAllObjects];
 }
 
-bool bloodleaf_open(void) {
+bool hemotype_open(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -180,11 +180,11 @@ bool bloodleaf_open(void) {
         [NSNotificationCenter.defaultCenter
             addObserverForName:NSApplicationDidChangeScreenParametersNotification
                         object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { (void)n; bloodleaf_push(EV_DISPLAYS, 0); }];
+                    usingBlock:^(NSNotification *n) { (void)n; hemotype_push(EV_DISPLAYS, 0); }];
         [NSWorkspace.sharedWorkspace.notificationCenter
             addObserverForName:NSWorkspaceDidWakeNotification
                         object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { (void)n; bloodleaf_push(EV_DISPLAYS, 0); }];
+                    usingBlock:^(NSNotification *n) { (void)n; hemotype_push(EV_DISPLAYS, 0); }];
 
         EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
         if (InstallApplicationEventHandler(on_hotkey, 1, &spec, NULL, NULL) != noErr) return false;
@@ -200,12 +200,12 @@ bool bloodleaf_open(void) {
             ok &= RegisterEventHotKey(keys[i].key, controlKey | optionKey | cmdKey, key,
                                       GetApplicationEventTarget(), 0, &ref) == noErr;
         }
-        if (ok) bloodleaf_menu_open();
+        if (ok) hemotype_menu_open();
         return ok;
     }
 }
 
-int32_t bloodleaf_poll(uint32_t ms) {
+int32_t hemotype_poll(uint32_t ms) {
     @autoreleasepool {
         if (g_stop) return EV_QUIT;
         if (g_head == g_tail) {
@@ -225,14 +225,14 @@ int32_t bloodleaf_poll(uint32_t ms) {
     }
 }
 
-// The value that came with the code bloodleaf_poll last returned.
-int32_t bloodleaf_value(void) { return g_value; }
+// The value that came with the code hemotype_poll last returned.
+int32_t hemotype_value(void) { return g_value; }
 
 // SIGALRM's default action ends the process, which works even if the event loop is stuck.
 // macOS then drops the overlay and the colour tables by itself.
-void bloodleaf_deadman(uint32_t seconds) { alarm(seconds); }
+void hemotype_deadman(uint32_t seconds) { alarm(seconds); }
 
-bool bloodleaf_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
+bool hemotype_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
     @autoreleasepool {
         if (side == 0 || len != (size_t)side * side * 4) return false;
         g_pattern = tile_pattern(rgba, side, 2);  // one speck per Retina pixel
@@ -240,7 +240,7 @@ bool bloodleaf_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
     }
 }
 
-bool bloodleaf_load_dither(const uint8_t *rgba, size_t len, uint32_t side) {
+bool hemotype_load_dither(const uint8_t *rgba, size_t len, uint32_t side) {
     @autoreleasepool {
         if (side == 0 || len != (size_t)side * side * 4) return false;
         g_dither = [NSData dataWithBytes:rgba length:len];
@@ -259,7 +259,7 @@ static bool sheets_fit(void) {
     return true;
 }
 
-bool bloodleaf_cover(uint32_t drain, uint32_t grain, float mix) {
+bool hemotype_cover(uint32_t drain, uint32_t grain, float mix) {
     @autoreleasepool {
         if (!g_panels || !g_pattern || (mix > 0 && !g_dither)) return false;
         // Sheets that still fit are adjusted in place: taking them down would flash color.
@@ -268,11 +268,11 @@ bool bloodleaf_cover(uint32_t drain, uint32_t grain, float mix) {
             for (NSScreen *screen in NSScreen.screens) [g_panels addObject:make_sheet(screen.frame)];
         }
         for (NSPanel *p in g_panels) {
-            if (!adjust_sheet((BloodleafSheet *)p, drain, grain, mix)) { close_panels(); return false; }
+            if (!adjust_sheet((HemotypeSheet *)p, drain, grain, mix)) { close_panels(); return false; }
             [p orderFrontRegardless];
         }
         return g_panels.count > 0;
     }
 }
 
-void bloodleaf_uncover(void) { @autoreleasepool { close_panels(); } }
+void hemotype_uncover(void) { @autoreleasepool { close_panels(); } }

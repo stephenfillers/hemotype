@@ -1,4 +1,4 @@
-namespace bloodleaf
+namespace hemotype
 
 /// How in-between tones are faked when there are only a few shades. The order matches the menu in
 /// `native/panel.m`.
