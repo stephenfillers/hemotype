@@ -27,14 +27,23 @@ priv fn apply(want: Settings, shown: Settings, base: Vec<Table>, fresh: bool) ->
     }
     if base.is_empty() { return false }
     let first = fresh || !shown.on
-    let look = tint(want)
-    if first || look != tint(shown) || want.shades != shown.shades {
+    let c = cut(want)
+    let pattern = first || want.dither != shown.dither || want.levels != shown.levels || want.dot != shown.dot
+    if c is .Some(_) && (pattern || cut(shown) is .None) {
+        if !Screen.load_dither(dither_tile(want.dither, want.levels, want.dot), TILE_DOTS * want.dot) { return false }
+    }
+    let same_shades = want.shades == shown.shades && want.levels == shown.levels && c == cut(shown)
+    if first || tint(want) != tint(shown) || !same_shades {
         for i in 0..base.len() {
-            if !Screen.paint(tinted(base[i], look, want.shades)) { return false }
+            if !Screen.paint(tinted(base[i], want)) { return false }
         }
     }
-    if first || want.drain != shown.drain || want.grain != shown.grain {
-        if !Screen.cover(want.drain, want.grain) {
+    if first || want.drain != shown.drain || want.grain != shown.grain || pattern || c != cut(shown) {
+        let mix: f32 = match c {
+            .Some(x) => x.mix
+            .None => 0.0
+        }
+        if !Screen.cover(want.drain, want.grain, mix) {
             say("bloodleaf: couldn't drain the color or show the grain")
             return false
         }

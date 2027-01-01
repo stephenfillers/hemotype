@@ -1,0 +1,170 @@
+namespace bloodleaf
+
+/// How in-between tones are faked when there are only a few shades. The order matches the menu in
+/// `native/panel.m`.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Dither { Off, Dots, Woven, Engraved }
+
+/// The largest a pattern's dots can be, in pixels.
+pub const MAX_DOT: u64 = 8
+/// How many dots wide and high a dither tile is. Every pattern repeats within it.
+pub const TILE_DOTS: u64 = 64
+/// How much the grain's shade varies, one standard deviation, on its scale from 0 to 1.
+priv const GRAIN_SPREAD: f32 = 0.15
+
+pub fn Dither.index(d: Dither) -> u64 {
+    match d {
+        .Off => 0
+        .Dots => 1
+        .Woven => 2
+        .Engraved => 3
+    }
+}
+
+/// The pattern at `i`, or none if there aren't that many.
+pub fn Dither.at(i: u64) -> Dither {
+    match i {
+        1 => .Dots
+        2 => .Woven
+        3 => .Engraved
+        _ => .Off
+    }
+}
+
+pub fn Dither.parse(s: str) -> Option<Dither> {
+    match s {
+        "off" => .Some(.Off)
+        "dots" => .Some(.Dots)
+        "woven" => .Some(.Woven)
+        "engraved" => .Some(.Engraved)
+        _ => .None
+    }
+}
+
+/// How dithering is done: the sheet over the screen mixes in `mix` of a threshold pattern, then the
+/// display's colour table sends `level * slope + offset`, rounded down, to one of `steps + 1` shades.
+///
+/// At its weakest the pattern spans exactly one step, so a tone between two shades lands on the
+/// lighter one in just the right share of pixels. Stronger patterns span several steps, which mixes
+/// shades further apart. Pure black and white always stay clean, so text does too.
+@derive(Copy, Eq, Show)
+pub struct Cut { pub mix: f32, pub slope: f32, pub offset: f32, pub steps: f32 }
+
+/// The cut for these settings, or none if they don't dither.
+pub fn cut(s: Settings) -> Option<Cut> {
+    if !s.shades || s.dither == Dither.Off { return .None }
+    let steps = (s.levels - 1).to_f32()
+    // The grain is drawn before the pattern. Its average is undone here so it can't shift a shade.
+    let a = MAX_GRAIN.to_f32() / 255.0 * s.grain.to_f32() / 100.0
+    let gain = steps / (1.0 - a)
+    let speckle = gain * a * GRAIN_SPREAD
+    // At full strength the pattern reaches halfway from black to white.
+    let span = std.num.max(0.5 * steps * s.strength.to_f32() / 100.0, 1.0)
+    let spill = (span - 1.0) / 2.0
+    // Room kept clean around black and white, in steps. With 16 shades a few specks of grain are
+    // let through onto the page; with fewer, each would be a harsh dot.
+    let room = 0.1 + spill + speckle * (if s.levels == 16 { 0.5 } else { 2.0 })
+    let stretch = 1.0 + 2.0 * room / steps
+    let k = gain * stretch
+    let offset = (steps - steps * stretch) / 2.0 - k * a * PAPER_SHADE - spill
+    .Some(Cut { mix: span / (span + k), slope: span + k, offset, steps })
+}
+
+/// The shade, from 0 to 1, that the table gives a level the sheet has already mixed.
+pub fn Cut.shade(c: Cut, level: f32) -> f32 {
+    let at = std.num.clamp(level * c.slope + c.offset, 0.0, c.steps)
+    at.to_u64().to_f32() / c.steps
+}
+
+/// Ranks every cell of a `side` by `side` square so that the first few, and the first many, are
+/// always evenly spread without lining up: each goes into the largest gap left. From 0 to 1.
+priv fn spread_ranks(side: u64) -> Vec<f32> {
+    let reach: u64 = 6
+    let kernel: Vec<f32> = []
+    for y in 0..=2 * reach {
+        for x in 0..=2 * reach {
+            let dx = x.to_f32() - reach.to_f32()
+            let dy = y.to_f32() - reach.to_f32()
+            kernel.push((0.0 - (dx * dx + dy * dy) / 4.5).exp())
+        }
+    }
+    let rng = std.rand.seeded(1897)
+    let n = side * side
+    let crowd: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { crowd.push(rng.range_f32(0.0, 0.01)) }
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    for rank in 0..n {
+        let best: u64 = 0
+        let least: f32 = 1000000.0
+        for i in 0..n {
+            if crowd[i] < least {
+                least = crowd[i]
+                best = i
+            }
+        }
+        out[best] = (rank.to_f32() + 0.5) / n.to_f32()
+        let bx = best % side
+        let by = best / side
+        for y in 0..=2 * reach {
+            let row = ((by + side + y - reach) % side) * side
+            for x in 0..=2 * reach {
+                crowd[row + (bx + side + x - reach) % side] += kernel[y * (2 * reach + 1) + x]
+            }
+        }
+        // Taken: never the largest gap again, but still felt by its neighbours.
+        crowd[best] += 100000.0
+    }
+    out
+}
+
+/// The classic 8 by 8 ordered pattern, from 0 to 1.
+priv fn woven_rank(x: u64, y: u64) -> f32 {
+    let v: u64 = 0
+    let px = x % 8
+    let py = y % 8
+    for _ in 0..3 {
+        let a = px % 2
+        let b = py % 2
+        v = v * 4 + (if a != b { 2 } else { 0 }) + b
+        px = px / 2
+        py = py / 2
+    }
+    (v.to_f32() + 0.5) / 64.0
+}
+
+/// A repeating square of thresholds as opaque gray RGBA, for `levels` shades. It's `TILE_DOTS` dots
+/// wide and each dot is `dot` pixels.
+pub fn dither_tile(d: Dither, levels: u64, dot: u64) -> Vec<u8> {
+    let dots = TILE_DOTS
+    let side = dots * dot
+    let ranks: Vec<f32> = if d == Dither.Woven { [] } else { spread_ranks(dots) }
+    // Mixing black and white dots looks lighter than the gray halfway between them, most of all
+    // when they're far apart. Fewer light dots make up for it.
+    let bend: f32 = match levels {
+        2 => 1.0 / 1.25
+        4 => 1.0 / 1.1
+        _ => 1.0
+    }
+    let out: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for y in 0..side {
+        for x in 0..side {
+            let u: f32 = match d {
+                .Woven => woven_rank(x / dot, y / dot)
+                .Engraved => {
+                    // Slanted lines that swell as the tone deepens, roughened like a cut plate.
+                    let period = 4 * dot
+                    let t = (((x + y) % period).to_f32() + 0.5) / period.to_f32()
+                    let ridge = if t < 0.5 { 2.0 * t } else { 2.0 - 2.0 * t }
+                    0.8 * ridge + 0.2 * ranks[(y % dots) * dots + x % dots]
+                }
+                _ => ranks[(y / dot) * dots + x / dot]
+            }
+            let c = ((1.0 - u.pow(bend)) * 255.0).to_u8()
+            out.push(c)
+            out.push(c)
+            out.push(c)
+            out.push(255)
+        }
+    }
+    out
+}

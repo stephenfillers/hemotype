@@ -15,9 +15,12 @@ pub service Screen {
     fn tile_side() -> u64
     /// Hands over the grain texture once, before the first `cover`.
     fn load_grain(tile: [u8], side: u64) -> bool
+    /// Hands over the dither pattern, replacing the last one.
+    fn load_dither(tile: [u8], side: u64) -> bool
     /// Covers every display with a click-through sheet that drains `drain` percent of the color
-    /// under it and shows the grain at `grain` percent. Calling again adjusts the same sheet.
-    fn cover(drain: u64, grain: u64) -> bool
+    /// under it, shows the grain at `grain` percent, then mixes in `mix` of the dither pattern, from
+    /// 0 to 1. Calling again adjusts the same sheet.
+    fn cover(drain: u64, grain: u64, mix: f32) -> bool
     fn uncover()
     /// Shows these numbers (see `Settings.numbers`) on the panel and the menu bar icon.
     fn sync(numbers: Vec<i32>)
@@ -29,7 +32,8 @@ priv extern service Host {
     fn open() -> bool = "bloodleaf_open"
     fn deadman(seconds: u32) = "bloodleaf_deadman"
     fn load_grain(tile: [u8], side: u32) -> bool = "bloodleaf_load_grain"
-    fn cover(drain: u32, grain: u32) -> bool = "bloodleaf_cover"
+    fn load_dither(tile: [u8], side: u32) -> bool = "bloodleaf_load_dither"
+    fn cover(drain: u32, grain: u32, mix: f32) -> bool = "bloodleaf_cover"
     fn sync(numbers: [i32]) = "bloodleaf_sync"
     fn value() -> i32 = "bloodleaf_value"
     fn uncover() = "bloodleaf_uncover"
@@ -72,7 +76,8 @@ pub layer Screen.Live: Screen needs { Host, Cg } {
     fn restore_color() { Cg.restore() }
     fn tile_side() -> u64 { TILE }
     fn load_grain(tile: [u8], side: u64) -> bool { Host.load_grain(tile, side.to_u32()) }
-    fn cover(drain: u64, grain: u64) -> bool { Host.cover(drain.to_u32(), grain.to_u32()) }
+    fn load_dither(tile: [u8], side: u64) -> bool { Host.load_dither(tile, side.to_u32()) }
+    fn cover(drain: u64, grain: u64, mix: f32) -> bool { Host.cover(drain.to_u32(), grain.to_u32(), mix) }
     fn sync(numbers: Vec<i32>) { Host.sync(numbers) }
     fn uncover() { Host.uncover() }
     fn poll(ms: u32) -> Event {
@@ -87,7 +92,7 @@ pub fn event_of(code: i32, value: i32) -> Event {
     let v = value.to_u64()
     let keys: Vec<Key> = [
         .On, .Look, .Grain, .Matte, .Warmth, .Drain, .Dim, .Shades, .Scheduled,
-        .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook,
+        .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook, .Dither, .Dot, .Strength,
     ]
     match code {
         1 => .Toggle

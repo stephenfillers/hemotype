@@ -9,6 +9,8 @@ struct FakeState {
     covered: bool
     drain: u64
     grain: u64
+    mix: f32
+    dithers: u64
     deadman: u32
     deadman_set: u64
     paint_ok: bool
@@ -25,7 +27,7 @@ service FakeControl {
 
 fn fake(move script: Vec<Event>) -> FakeState {
     FakeState {
-        script, at: 0, tinted: false, paints: 0, covers: 0, covered: false, drain: 0, grain: 0
+        script, at: 0, tinted: false, paints: 0, covers: 0, covered: false, drain: 0, grain: 0, mix: 0.0, dithers: 0
         deadman: 0, deadman_set: 0, paint_ok: true, open_ok: true, cover_ok: true, stop_at: 0, polls: 0, numbers: []
     }
 }
@@ -60,8 +62,13 @@ layer Screen.Fake(move init: FakeState): Screen, FakeControl needs { std.sys.Fs 
     fn restore_color() { state.with_mutex { mut s => s.tinted = false } }
     fn tile_side() -> u64 { 32 }
     fn load_grain(tile: [u8], side: u64) -> bool { tile.len() == side * side * 4 }
-    fn cover(drain: u64, grain: u64) -> bool {
+    fn load_dither(tile: [u8], side: u64) -> bool {
+        state.with_mutex { mut s => s.dithers += 1 }
+        tile.len() == side * side * 4
+    }
+    fn cover(drain: u64, grain: u64, mix: f32) -> bool {
         state.with_mutex { mut s =>
+            s.mix = mix
             s.covers += 1
             s.covered = true
             s.drain = drain
@@ -148,6 +155,7 @@ test "each change touches only what it has to" {
         .Set { key: .Dim, value: 10 },
         .Set { key: .Drain, value: 40 },
         .Pick { mode: .Oxblood },
+        .Set { key: .Dither, value: 2 },
         .Shades,
         .DisplaysChanged,
         .Quit,
@@ -155,11 +163,14 @@ test "each change touches only what it has to" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake(script)) } {
         assert run(lit(), false, "/p")? == Outcome.Stopped
         let s = FakeControl.look()
-        assert s.paints == 5
-        assert s.covers == 4
+        // The grain and the shades need both; the dim and the look only a paint; the drain only the sheet.
+        // The new pattern needs the sheet, as its table is the same.
+        assert s.paints == 6
+        assert s.covers == 6
+        assert s.dithers == 2 && s.mix == 0.0
         assert s.grain == 80 && s.drain == 40
         let saved = load_settings("/p")
-        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Oxblood && !saved.shades
+        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Oxblood && !saved.shades && saved.dither == Dither.Woven
     }
 }
 
@@ -278,17 +289,21 @@ test "settings survive saving, and a damaged or wild file is made safe" {
 test "codes from the panel become events" {
     assert event_of(100, 1) == Event.Set { key: .On, value: 1 }
     assert event_of(114, 2) == Event.Set { key: .NightLook, value: 2 }
-    assert event_of(115, 2) == Event.Tick
+    assert event_of(115, 2) == Event.Set { key: .Dither, value: 2 }
+    assert event_of(116, 2) == Event.Set { key: .Dot, value: 2 }
+    assert event_of(117, 2) == Event.Set { key: .Strength, value: 2 }
+    assert event_of(118, 2) == Event.Tick
     assert event_of(5, 3) == Event.Pick { mode: .Oxblood }
     assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
-    assert Settings {}.numbers(0).len() == 16
+    assert Settings {}.numbers(0).len() == 19
 }
 
 test "every combination stays readable" (seed: u64, mut t: std.Tape) {
     let s = Settings {
         mode: Mode.at(t.pick(4)), dim: t.pick(1000), matte: t.pick(1000), warmth: t.pick(1000)
+        grain: t.pick(101), shades: t.pick(2) == 1, levels: [2u64, 4, 8, 16][t.pick(4)], dither: Dither.at(t.pick(4)), strength: t.pick(101)
     }
-    let out = tinted(flat(), tint(s), t.pick(2) == 1)
+    let out = tinted(flat(), s)
     assert out.r[2] >= 0.5
     assert out.r[2] - out.r[0] >= 0.35
     assert out.r[0] <= out.r[1] && out.r[1] <= out.r[2]
@@ -318,23 +333,119 @@ test "options" {
     assert parse_on(["--dim"]).is_err()
     assert parse_on(["--grain", "101"]).is_err()
     assert parse_on(["blue"]).is_err()
+    let .Ok(d) = parse_on(["--shades", "4", "--dither", "engraved", "--strength", "90"]) else { assert false; return }
+    assert d.levels == 4 && d.dither == Dither.Engraved && d.strength == 90
+    assert parse_on(["--shades", "3"]).is_err()
+    assert parse_on(["--dither"]).is_err()
+    assert parse_on(["--dot", "9"]).is_err()
 }
 
-test "16 shades keep black, white and order" {
-    assert stepped(0.0) == 0.0
-    assert stepped(1.0) > 0.9999 && stepped(1.0) <= 1.0001
-    let last: f32 = 0.0
-    for i in 1..=1000u64 {
-        let v = stepped(i.to_f32() / 1000.0)
-        assert v >= last
-        last = v
+test "shades keep black, white and order" {
+    for levels in [2u64, 4, 8, 16] {
+        assert stepped(0.0, levels) == 0.0
+        assert stepped(1.0, levels) > 0.9999 && stepped(1.0, levels) <= 1.0001
+        let last: f32 = 0.0
+        for i in 1..=1000u64 {
+            let v = stepped(i.to_f32() / 1000.0, levels)
+            assert v >= last
+            last = v
+        }
     }
 }
 
-test "16 shades flatten the middle of a step and jump between steps" {
-    let flat_rise = stepped(7.1 / 15.0) - stepped(6.9 / 15.0)
-    let edge_rise = stepped(7.6 / 15.0) - stepped(7.4 / 15.0)
+test "shades flatten the middle of a step and jump between steps" {
+    let flat_rise = stepped(7.1 / 15.0, 16) - stepped(6.9 / 15.0, 16)
+    let edge_rise = stepped(7.6 / 15.0, 16) - stepped(7.4 / 15.0, 16)
     assert edge_rise > flat_rise * 10.0
+}
+
+/// The average shade a flat `tone` comes out as: what the eye sees from a distance.
+fn dithered(c: Cut, tile: Vec<u8>, tone: f32) -> f32 {
+    let sum: f32 = 0.0
+    let n = tile.len() / 4
+    for i in 0..n {
+        let s = tile[i * 4].to_f32() / 255.0
+        sum += c.shade(tone * (1.0 - c.mix) + s * c.mix)
+    }
+    sum / n.to_f32()
+}
+
+test "dithering keeps black and white clean and averages out to the right gray" {
+    for d in [Dither.Dots, Dither.Woven, Dither.Engraved] {
+        for levels in [2u64, 4, 8, 16] {
+            let tile = dither_tile(d, levels, 3)
+            assert tile.len() == TILE_DOTS * TILE_DOTS * 9 * 4
+            let .Some(c) = cut(Settings { dither: d, levels, grain: 0, strength: 0 }) else { assert false; return }
+            assert dithered(c, tile, 0.0) == 0.0
+            assert dithered(c, tile, 1.0) == 1.0
+            let last: f32 = 0.0
+            for i in 1..10u64 {
+                let tone = i.to_f32() / 10.0
+                let v = dithered(c, tile, tone)
+                assert v >= last
+                // With few shades the dots are meant to come out a little darker.
+                if levels >= 8 { assert v > tone - 0.03 && v < tone + 0.03 }
+                last = v
+            }
+        }
+    }
+}
+
+test "a strong pattern spreads over more shades but never onto black or white" {
+    let tile = dither_tile(.Dots, 16, 1)
+    let .Some(weak) = cut(Settings { grain: 0, strength: 0 }) else { assert false; return }
+    for levels in [2u64, 4, 8, 16] {
+        let .Some(c) = cut(Settings { levels, grain: 0, strength: 100 }) else { assert false; return }
+        assert dithered(c, tile, 0.0) == 0.0
+        assert dithered(c, tile, 1.0) == 1.0
+        let mid = dithered(c, tile, 0.5)
+        assert mid > 0.47 && mid < 0.53
+        if levels == 16 {
+            let spread = c.shade(0.5 * (1.0 - c.mix) + c.mix) - c.shade(0.5 * (1.0 - c.mix))
+            let plain = weak.shade(0.5 * (1.0 - weak.mix) + weak.mix) - weak.shade(0.5 * (1.0 - weak.mix))
+            assert spread > 0.25 && spread > plain * 3.0
+        }
+    }
+}
+
+test "full grain doesn't shift the grays or dirty the page" {
+    for levels in [2u64, 4, 8, 16] {
+        let .Some(c) = cut(Settings { levels, grain: 100 }) else { assert false; return }
+        let tile = dither_tile(.Dots, levels, 1)
+        let a = MAX_GRAIN.to_f32() / 255.0
+        let page = 1.0 * (1.0 - a) + a * PAPER_SHADE
+        let ink = a * PAPER_SHADE
+        assert dithered(c, tile, page) == 1.0
+        assert dithered(c, tile, ink) == 0.0
+    }
+}
+
+test "without shades or a pattern there's nothing to cut" {
+    assert cut(Settings { shades: false }) is .None
+    assert cut(Settings { dither: .Off }) is .None
+}
+
+test "shades chosen on the panel, and odd ones in a file" {
+    let s = Settings {}
+    s.set(.Shades, 4)
+    assert s.shades && s.levels == 4
+    s.set(.Shades, 0)
+    assert !s.shades && s.levels == 4 && s.numbers(0)[7] == 0
+    assert Settings { levels: 0 }.safe().levels == 16
+    assert Settings { levels: 7 }.safe().levels == 16
+}
+
+test "settings from before dithering keep everything else" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/settings.json", "{\"on\":true,\"mode\":\"Oxblood\",\"grain\":98,\"shades\":true,\"trusted\":true}")?
+        let s = load_settings("/p")
+        assert s.grain == 98 && s.mode == Mode.Oxblood && s.trusted && s.levels == 16 && s.dither == Dither.Dots && s.dot == 3
+        std.sys.write_text("/p/settings.json", "{\"grain\":98,\"levels\":4,\"dither\":\"Coarse\"}")?
+        let c = load_settings("/p")
+        assert c.grain == 98 && c.levels == 4 && c.dither == Dither.Dots
+        assert Settings { dot: 0 }.safe().dot == 1 && Settings { dot: 99 }.safe().dot == MAX_DOT
+    }
 }
 
 test "settings saved under any old look name still load" {

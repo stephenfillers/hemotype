@@ -22,6 +22,7 @@ normal screen back. It changes no system settings and never opens at login.
 | File | Does |
 |---|---|
 | `look.blood` | The colours of each look, the 16 shades and the grain |
+| `dither.blood` | The dither patterns and the table that cuts tones into shades |
 | `settings.blood` | What the panel can change, saving it, and the schedule |
 | `session.blood` | The 30-second trial and what each event does |
 | `app.blood` | Running, restoring and resetting |
@@ -34,6 +35,9 @@ normal screen back. It changes no system settings and never opens at login.
 
 The order matters: the sheet turns the picture gray, then the display's colour tables tint it. The
 Color Filters setting in macOS can't do the graying, because it runs last and would gray the tint.
+
+Dithering works the same way round: the sheet mixes in a faint pattern of thresholds, and the colour
+tables then round each pixel to one of a few shades.
 
 The sheet uses undocumented macOS classes, so a macOS update could break it. With Drain
 color at 0, Bloodleaf runs without them.

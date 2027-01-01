@@ -14,6 +14,8 @@ static uint32_t g_head, g_tail;
 static int32_t g_value;
 static NSMutableArray<NSPanel *> *g_panels;  // one BloodleafSheet per display
 static NSColor *g_pattern;
+static NSData *g_dither;
+static uint32_t g_dither_side, g_dither_version;
 
 void bloodleaf_push(int32_t code, int32_t value) {
     // A slider reports many values in a row; only the newest matters.
@@ -37,11 +39,27 @@ static OSStatus on_hotkey(EventHandlerCallRef next, EventRef event, void *ctx) {
     return noErr;
 }
 
-@interface BloodleafGrainView : NSView
+static NSColor *tile_pattern(const uint8_t *rgba, uint32_t side, CGFloat scale) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL pixelsWide:side pixelsHigh:side bitsPerSample:8
+                 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                  colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:side * 4 bitsPerPixel:32];
+    if (!rep) return nil;
+    memcpy(rep.bitmapData, rgba, (size_t)side * side * 4);
+    NSSize size = NSMakeSize(side / scale, side / scale);
+    rep.size = size;
+    NSImage *image = [[NSImage alloc] initWithSize:size];
+    [image addRepresentation:rep];
+    return [NSColor colorWithPatternImage:image];
+}
+
+// Fills itself with a repeating pattern.
+@interface BloodleafPatternView : NSView
+@property(strong) NSColor *pattern;
 @end
-@implementation BloodleafGrainView
+@implementation BloodleafPatternView
 - (void)drawRect:(NSRect)dirty {
-    [g_pattern set];
+    [self.pattern set];
     NSRectFillUsingOperation(dirty, NSCompositingOperationSourceOver);
 }
 @end
@@ -71,7 +89,9 @@ static CALayer *backdrop_layer(void) {
 }
 
 @interface BloodleafSheet : NSPanel
-@property(strong) NSView *under, *grain;
+@property(strong) NSView *under;
+@property(strong) BloodleafPatternView *grain, *dither;
+@property uint32_t ditherVersion;
 @end
 @implementation BloodleafSheet
 @end
@@ -104,14 +124,17 @@ static BloodleafSheet *make_sheet(NSRect frame) {
         p.under.wantsLayer = YES;
         [content addSubview:p.under];
     }
-    p.grain = [[BloodleafGrainView alloc] initWithFrame:inside];
+    p.grain = [[BloodleafPatternView alloc] initWithFrame:inside];
+    p.grain.pattern = g_pattern;
     [content addSubview:p.grain];
+    p.dither = [[BloodleafPatternView alloc] initWithFrame:inside];  // last, just before the color tables
+    [content addSubview:p.dither];
     p.contentView = content;
     [p setFrame:frame display:YES];
     return p;
 }
 
-static bool adjust_sheet(BloodleafSheet *p, uint32_t drain, uint32_t grain) {
+static bool adjust_sheet(BloodleafSheet *p, uint32_t drain, uint32_t grain, float mix) {
     @try {
         if (drain > 0) {
             id f = drain_filter(1.0 - MIN(drain, 100u) / 100.0);
@@ -121,6 +144,14 @@ static bool adjust_sheet(BloodleafSheet *p, uint32_t drain, uint32_t grain) {
         p.under.hidden = drain == 0;
         p.grain.alphaValue = MIN(grain, 100u) / 100.0;
         p.grain.hidden = grain == 0;
+        if (mix > 0 && p.ditherVersion != g_dither_version) {
+            // Exactly one threshold per pixel, whatever the display's density.
+            p.dither.pattern = tile_pattern(g_dither.bytes, g_dither_side, p.backingScaleFactor);
+            p.dither.needsDisplay = YES;
+            p.ditherVersion = g_dither_version;
+        }
+        p.dither.alphaValue = mix;
+        p.dither.hidden = mix <= 0;
         return true;
     } @catch (NSException *e) {
         (void)e;
@@ -201,25 +232,21 @@ int32_t bloodleaf_value(void) { return g_value; }
 // macOS then drops the overlay and the colour tables by itself.
 void bloodleaf_deadman(uint32_t seconds) { alarm(seconds); }
 
-static NSColor *grain_pattern(const uint8_t *rgba, uint32_t side) {
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL pixelsWide:side pixelsHigh:side bitsPerSample:8
-                 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
-                  colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:side * 4 bitsPerPixel:32];
-    if (!rep) return nil;
-    memcpy(rep.bitmapData, rgba, (size_t)side * side * 4);
-    NSSize size = NSMakeSize(side / 2.0, side / 2.0);  // one speck per Retina pixel
-    rep.size = size;
-    NSImage *image = [[NSImage alloc] initWithSize:size];
-    [image addRepresentation:rep];
-    return [NSColor colorWithPatternImage:image];
-}
-
 bool bloodleaf_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
     @autoreleasepool {
         if (side == 0 || len != (size_t)side * side * 4) return false;
-        g_pattern = grain_pattern(rgba, side);
+        g_pattern = tile_pattern(rgba, side, 2);  // one speck per Retina pixel
         return g_pattern != nil;
+    }
+}
+
+bool bloodleaf_load_dither(const uint8_t *rgba, size_t len, uint32_t side) {
+    @autoreleasepool {
+        if (side == 0 || len != (size_t)side * side * 4) return false;
+        g_dither = [NSData dataWithBytes:rgba length:len];
+        g_dither_side = side;
+        g_dither_version++;
+        return true;
     }
 }
 
@@ -232,16 +259,16 @@ static bool sheets_fit(void) {
     return true;
 }
 
-bool bloodleaf_cover(uint32_t drain, uint32_t grain) {
+bool bloodleaf_cover(uint32_t drain, uint32_t grain, float mix) {
     @autoreleasepool {
-        if (!g_panels || !g_pattern) return false;
+        if (!g_panels || !g_pattern || (mix > 0 && !g_dither)) return false;
         // Sheets that still fit are adjusted in place: taking them down would flash color.
         if (!sheets_fit()) {
             close_panels();
             for (NSScreen *screen in NSScreen.screens) [g_panels addObject:make_sheet(screen.frame)];
         }
         for (NSPanel *p in g_panels) {
-            if (!adjust_sheet((BloodleafSheet *)p, drain, grain)) { close_panels(); return false; }
+            if (!adjust_sheet((BloodleafSheet *)p, drain, grain, mix)) { close_panels(); return false; }
             [p orderFrontRegardless];
         }
         return g_panels.count > 0;

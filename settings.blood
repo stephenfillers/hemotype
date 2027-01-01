@@ -14,7 +14,13 @@ pub struct Settings {
     pub warmth: u64 = 100
     pub drain: u64 = 100
     pub dim: u64 = 0
+    /// Whether the picture is limited to `levels` shades.
     pub shades: bool = true
+    pub levels: u64 = 16
+    pub dither: Dither = Dither.Dots
+    /// How wide each dither dot is, in pixels.
+    pub dot: u64 = 3
+    pub strength: u64 = 60
     pub scheduled: bool = false
     pub day: Slot = Slot { minute: 420, mode: Mode.Vellum }
     pub evening: Slot = Slot { minute: 1080, mode: Mode.Gilt }
@@ -25,7 +31,7 @@ pub struct Settings {
 
 /// One thing on the panel. The order matches `V_*` in `native/bloodleaf.h`.
 @derive(Copy, Eq, Show)
-pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook }
+pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength }
 
 pub const DAY_MINUTES: u64 = 1440
 
@@ -37,6 +43,12 @@ pub fn Settings.safe(s: Settings) -> Settings {
     c.warmth = std.num.min(s.warmth, 100)
     c.drain = std.num.min(s.drain, 100)
     c.dim = std.num.min(s.dim, MAX_DIM)
+    c.levels = match s.levels {
+        2 | 4 | 8 => s.levels
+        _ => 16
+    }
+    c.strength = std.num.min(s.strength, 100)
+    c.dot = std.num.clamp(s.dot, 1, MAX_DOT)
     c.day.minute = s.day.minute % DAY_MINUTES
     c.evening.minute = s.evening.minute % DAY_MINUTES
     c.night.minute = s.night.minute % DAY_MINUTES
@@ -53,7 +65,11 @@ pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
         .Warmth => s.warmth = v
         .Drain => s.drain = v
         .Dim => s.dim = v
-        .Shades => s.shades = v != 0
+        // 0 is no limit, and leaves the number of shades for when it's turned back on.
+        .Shades => {
+            s.shades = v != 0
+            if v != 0 { s.levels = v }
+        }
         .Scheduled => s.scheduled = v != 0
         .DayAt => s.day.minute = v
         .EveningAt => s.evening.minute = v
@@ -61,6 +77,9 @@ pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
         .DayLook => s.day.mode = Mode.at(v)
         .EveningLook => s.evening.mode = Mode.at(v)
         .NightLook => s.night.mode = Mode.at(v)
+        .Dither => s.dither = Dither.at(v)
+        .Dot => s.dot = v
+        .Strength => s.strength = v
     }
     s = s.safe()
 }
@@ -85,12 +104,12 @@ pub fn Settings.slot_at(s: Settings, minute: u64) -> Slot {
 /// The numbers the panel shows, in `Key` order, then the trial's seconds left.
 pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
     let on: u64 = if s.on { 1 } else { 0 }
-    let shades: u64 = if s.shades { 1 } else { 0 }
+    let shades: u64 = if s.shades { s.levels } else { 0 }
     let scheduled: u64 = if s.scheduled { 1 } else { 0 }
     let all: Vec<u64> = [
         on, s.mode.index(), s.grain, s.matte, s.warmth, s.drain, s.dim, shades, scheduled,
         s.day.minute, s.evening.minute, s.night.minute,
-        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), trial,
+        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength, trial,
     ]
     [x.to_i32() for x in all]
 }
@@ -115,6 +134,8 @@ pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(settings_path(dir)) ?? (std.sys.Fs.read_text(std.path.normalize(std.path.join(dir, "../Pulp/settings.json"))) ?? "")
     // Files from before the looks were renamed still hold the old names.
     for r in RENAMED { text = text.replace("\"${r.old}\"", "\"${r.new}\"") }
+    // Dots used to come in two fixed sizes.
+    text = text.replace("\"Fine\"", "\"Dots\"").replace("\"Coarse\"", "\"Dots\"")
     let s: Option<Settings> = try std.json.decode<Settings>(text)
     (s ?? Settings {}).safe()
 }

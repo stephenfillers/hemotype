@@ -261,7 +261,7 @@ static NSBezierPath *title(const TitleStep *step, size_t count, CGFloat x, CGFlo
 @end
 
 @interface BloodleafSlider : BloodleafControl
-@property int most;
+@property int least, most;
 @end
 // Where a slider's track starts, after its label, and how long it is.
 enum { TRACK = 106, RUN = 150 };
@@ -270,40 +270,43 @@ enum { TRACK = 106, RUN = 150 };
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     CGFloat w = NSWidth(self.bounds), y = NSHeight(self.bounds) / 2, end = TRACK + RUN;
-    CGFloat at = TRACK + 7 + (RUN - 14) * self.shown / self.most;
-    text(self.label, book(14), bone(1), NSMakeRect(0, 0, TRACK - 6, 2 * y), NSTextAlignmentLeft);
-    text([NSString stringWithFormat:@"%d%%", self.shown], book(13), bone(0.8),
+    CGFloat at = TRACK + 7 + (RUN - 14) * (self.shown - self.least) / (self.most - self.least);
+    bool dither = self.key == V_DOT || self.key == V_STRENGTH;
+    bool live = !dither || (g_shown[V_SHADES] && g_shown[V_DITHER]);
+    CGFloat fade = live ? 1 : 0.45;
+    text(self.label, book(14), bone(fade), NSMakeRect(0, 0, TRACK - 6, 2 * y), NSTextAlignmentLeft);
+    text([NSString stringWithFormat:self.key == V_DOT ? @"%d px" : @"%d%%", self.shown], book(13), bone(0.8 * fade),
          NSMakeRect(end, 0, w - end, 2 * y), NSTextAlignmentRight);
-    [bone(0.35) set];
+    [bone(0.35 * fade) set];
     NSRectFillUsingOperation(NSMakeRect(TRACK + 3, y - 0.5, RUN - 6, 1), NSCompositingOperationSourceOver);
     [lozenge(end - 3, y, 5, 5) fill];
-    [bone(0.95) set];
-    NSRectFill(NSMakeRect(TRACK + 3, y - 1, at - TRACK - 3, 2));
+    [bone(0.95 * fade) set];
+    NSRectFillUsingOperation(NSMakeRect(TRACK + 3, y - 1, at - TRACK - 3, 2), NSCompositingOperationSourceOver);
     [lozenge(TRACK + 3, y, 5, 5) fill];
     NSBezierPath *gem = lozenge(at, y, 12, 19);
     stroke(gem, 5, night());
-    [blood() set];
+    [(live ? blood() : night()) set];
     [gem fill];
-    stroke(gem, 1.4, bone(1));
+    stroke(gem, 1.4, bone(fade));
 }
 - (void)follow:(NSEvent *)e {
     CGFloat x = [self convertPoint:e.locationInWindow fromView:nil].x;
     CGFloat part = (x - TRACK - 7) / (RUN - 14);
-    int v = (int)lround(MAX(0, MIN(1, part)) * self.most);
+    int v = self.least + (int)lround(MAX(0, MIN(1, part)) * (self.most - self.least));
     if (v != self.shown) [self report:v];
 }
 - (void)mouseDown:(NSEvent *)e { [self follow:e]; }
 - (void)mouseDragged:(NSEvent *)e { [self follow:e]; }
 - (void)nudge:(int)by {
-    int v = MAX(0, MIN(self.most, self.shown + by));
+    int v = MAX(self.least, MIN(self.most, self.shown + by));
     if (v != self.shown) [self report:v];
 }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilitySliderRole; }
 - (id)accessibilityValue { return @(self.shown); }
-- (id)accessibilityMinValue { return @0; }
+- (id)accessibilityMinValue { return @(self.least); }
 - (id)accessibilityMaxValue { return @(self.most); }
-- (BOOL)accessibilityPerformIncrement { [self nudge:5]; return YES; }
-- (BOOL)accessibilityPerformDecrement { [self nudge:-5]; return YES; }
+- (BOOL)accessibilityPerformIncrement { [self nudge:self.most > 10 ? 5 : 1]; return YES; }
+- (BOOL)accessibilityPerformDecrement { [self nudge:self.most > 10 ? -5 : -1]; return YES; }
 @end
 
 @interface BloodleafSwitch : BloodleafControl
@@ -338,16 +341,34 @@ static NSString *clock_text(int minute) {
     return [NSString stringWithFormat:@"%d:%02d %@", h % 12 ? h % 12 : 12, minute % 60, h < 12 ? @"am" : @"pm"];
 }
 
-// A schedule choice: a start time, or the look for that part of the day.
+// A choice from a menu: a start time, a look, the number of shades, or a dither pattern.
 @interface BloodleafPill : BloodleafControl
 @end
 @implementation BloodleafPill
-- (bool)isTime { return self.key <= V_NIGHT_AT; }
-- (NSString *)choice { return self.isTime ? clock_text(self.shown) : LOOKS[self.shown & 3]; }
+- (bool)isSchedule { return self.key >= V_DAY_AT && self.key <= V_NIGHT_LOOK; }
+// The value of the menu's line `i`, or -1 past the end.
+- (int)valueAt:(int)i {
+    static const int SHADES[] = {0, 16, 8, 4, 2};
+    if (self.key == V_SHADES) return i < 5 ? SHADES[i] : -1;
+    if (self.key == V_DITHER) return i < 4 ? i : -1;
+    if (self.key <= V_NIGHT_AT) return i < 48 ? i * 30 : -1;
+    return i < 4 ? i : -1;
+}
+- (NSString *)nameOf:(int)v {
+    static NSString *const PATTERNS[] = {@"None", @"Dots", @"Woven", @"Engraved lines"};
+    if (self.key == V_SHADES) {
+        if (v == 0) return @"Unlimited";
+        if (v == 16) return @"16, like e-ink";
+        return v == 2 ? @"2, pure ink" : [NSString stringWithFormat:@"%d", v];
+    }
+    if (self.key == V_DITHER) return PATTERNS[v & 3];
+    return self.key <= V_NIGHT_AT ? clock_text(v) : LOOKS[v & 3];
+}
+- (NSString *)choice { return [self nameOf:self.shown]; }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
-    bool live = g_shown[V_SCHEDULED];
+    bool live = self.key != V_DITHER || g_shown[V_SHADES];  // unlimited shades leave nothing to dither
     stroke(carved(NSInsetRect(self.bounds, 1, 1), 5), 1, bone(live ? 0.5 : 0.25));
     text(self.choice, book(13), bone(live ? 1 : 0.5), NSMakeRect(12, 0, w - 30, h), NSTextAlignmentLeft);
     [bone(live ? 0.8 : 0.4) set];
@@ -359,11 +380,9 @@ static NSString *clock_text(int minute) {
     m.autoenablesItems = NO;
     m.font = book(14);
     m.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    int count = self.isTime ? 48 : 4;
     NSMenuItem *now = nil;
-    for (int i = 0; i < count; i++) {
-        int v = self.isTime ? i * 30 : i;
-        NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:self.isTime ? clock_text(v) : LOOKS[i]
+    for (int i = 0, v; (v = [self valueAt:i]) >= 0; i++) {
+        NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:[self nameOf:v]
                                                     action:@selector(choose:) keyEquivalent:@""];
         it.target = self;
         it.tag = v;
@@ -402,10 +421,20 @@ static NSString *clock_text(int minute) {
 
 @interface BloodleafPanelView : NSView
 @property(strong) BloodleafButton *keep, *quit;
-@property CGFloat slidersTop, hoursTop, rowsTop;
+@property CGFloat slidersTop, menusTop, hoursTop, rowsTop;
 @end
 @implementation BloodleafPanelView
 - (BOOL)isFlipped { return YES; }
+
+// Adds a slider row at `y` and returns where the next row goes.
+- (CGFloat)addSlider:(int)key name:(NSString *)name tip:(NSString *)tip from:(int)least to:(int)most at:(CGFloat)y {
+    BloodleafSlider *s = [[BloodleafSlider alloc] initWithFrame:NSMakeRect(EDGE, y, WIDTH - 2 * EDGE, 28) key:key label:name];
+    s.least = least;
+    s.most = most;
+    s.toolTip = tip;
+    [self addSubview:s];
+    return y + 31;
+}
 
 - (void)build {
     CGFloat in = WIDTH - 2 * EDGE, y = PEAK + 98;
@@ -423,24 +452,28 @@ static NSString *clock_text(int minute) {
     y += 20;
 
     const struct { int key; NSString *name, *tip; int most; } sliders[] = {
-        {V_GRAIN, @"Paper grain", @"How strong the speckle of e-ink paper is", 100},
+        {V_GRAIN, @"Speckle", @"Fine random specks over the picture. Dithering keeps white pages nearly clear of them", 100},
         {V_MATTE, @"Soften blacks", @"Fades pure black to charcoal, like printed ink", 100},
         {V_DRAIN, @"Remove color", @"Takes the original color out of your screen. At 100% everything is gray before the tint goes on", 100},
         {V_WARMTH, @"Tint strength", @"How strongly the chosen window's color stains the screen. At 0% it is plain gray paper", 100},
         {V_DIM, @"Darken", @"Dims the picture without changing your display's brightness", 40},
     };
-    for (int i = 0; i < 5; i++) {
-        BloodleafSlider *s = [[BloodleafSlider alloc] initWithFrame:NSMakeRect(EDGE, y, in, 28) key:sliders[i].key label:sliders[i].name];
-        s.most = sliders[i].most;
-        s.toolTip = sliders[i].tip;
-        [self addSubview:s];
-        y += 31;
-    }
+    for (int i = 0; i < 5; i++) y = [self addSlider:sliders[i].key name:sliders[i].name tip:sliders[i].tip from:0 to:sliders[i].most at:y];
     y += 2;
-    BloodleafSwitch *shades = [[BloodleafSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SHADES label:@"Limit to 16 shades, like e-ink"];
-    shades.toolTip = @"Photos and gradients turn into visible steps, as on a real e-ink screen";
-    [self addSubview:shades];
-    y += 46;
+    const struct { int key; NSString *name, *tip; } menus[] = {
+        {V_SHADES, @"Shades of gray", @"How many tones the screen may use. Real e-ink has 16"},
+        {V_DITHER, @"Dithering", @"Mixes dots of two shades to suggest the ones in between. Shows most with fewer shades"},
+    };
+    self.menusTop = y;
+    for (int i = 0; i < 2; i++) {
+        BloodleafPill *p = [[BloodleafPill alloc] initWithFrame:NSMakeRect(EDGE + TRACK, y, in - TRACK, 26) key:menus[i].key label:menus[i].name];
+        p.toolTip = menus[i].tip;
+        [self addSubview:p];
+        y += 33;
+    }
+    y = [self addSlider:V_STRENGTH name:@"Dither strength" tip:@"How boldly the pattern shows. Black text on white stays clean" from:0 to:100 at:y];
+    y = [self addSlider:V_DOT name:@"Dither size" tip:@"How big the dots or lines are" from:1 to:8 at:y];
+    y += 15;
 
     self.hoursTop = y;
     y += 20;
@@ -466,7 +499,7 @@ static NSString *clock_text(int minute) {
 - (void)fit {
     bool open = g_shown[V_SCHEDULED] != 0;
     CGFloat y = self.rowsTop + (open ? 3 * 32 : 0) + 12, height = y + 32 + 24;
-    for (NSView *v in self.subviews) if ([v isKindOfClass:BloodleafPill.class]) v.hidden = !open;
+    for (NSView *v in self.subviews) if ([v isKindOfClass:BloodleafPill.class] && ((BloodleafPill *)v).isSchedule) v.hidden = !open;
     [self.keep setFrameOrigin:NSMakePoint(NSMinX(self.keep.frame), y)];
     [self.quit setFrameOrigin:NSMakePoint(NSMinX(self.quit.frame), y)];
     if (height == NSHeight(self.frame)) return;
@@ -534,6 +567,8 @@ static NSString *clock_text(int minute) {
     CGFloat in = WIDTH - 2 * EDGE;
     heading(@"Alchemy", EDGE, self.slidersTop, in);
     heading(@"Book of Hours", EDGE, self.hoursTop, in);
+    NSString *menus[] = {@"Shades of gray", @"Dithering"};
+    for (int i = 0; i < 2; i++) text(menus[i], book(14), bone(1), NSMakeRect(EDGE, self.menusTop + i * 33, TRACK, 26), NSTextAlignmentLeft);
     for (int i = 0; g_shown[V_SCHEDULED] && i < 3; i++) {
         text(HOURS[i], book(14), bone(1), NSMakeRect(EDGE, self.rowsTop + i * 32, 74, 26), NSTextAlignmentLeft);
     }

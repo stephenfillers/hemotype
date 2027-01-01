@@ -4,8 +4,16 @@ priv const HELP: str = """
 Bloodleaf: an e-ink screen for your Mac, in the menu bar
 
   bloodleaf           open Bloodleaf in the menu bar with your saved settings
-  bloodleaf on [LOOK] [--dim 0-40] [--grain 0-100] [--no-shades] [--no-gray]
+  bloodleaf on [LOOK] [OPTIONS]
                       try a look without saving it. LOOK: vellum, gilt, cinnabar, oxblood
+      --grain 0-100   fine random speckle
+      --dim 0-40      darken
+      --no-gray       keep the screen's own colors
+      --shades N      2, 4, 8 or 16 shades of gray, or --no-shades for no limit
+      --dither KIND   off, dots, woven or engraved
+      --dot 1-8       how wide the dither dots are, in pixels
+      --strength 0-100
+                      how boldly the dither pattern shows
   bloodleaf reset     stop Bloodleaf and restore the screen, even if it's stuck
   bloodleaf status    show the current state, changing nothing
   bloodleaf preview   show each look's numbers, changing nothing
@@ -14,7 +22,7 @@ Shortcuts (Control-Option-Command plus):
   Return  keep a new look. Until you have once, it turns off after 30 seconds
   P       true color and back
   1 2 3 4 Vellum, Gilt, Cinnabar, Oxblood
-  S       16 shades on and off
+  S       limited shades on and off
   .       quit and restore
 
 """
@@ -28,13 +36,33 @@ pub fn parse_on(args: [str]) -> Result<Settings, str> {
         match a {
             "--no-gray" => o.drain = 0
             "--no-shades" => o.shades = false
-            "--dim" | "--grain" => {
+            "--dither" | "--shades" | "--dot" => {
+                i += 1
+                let v = if i < args.len() { args[i] } else { "" }
+                if a == "--dither" {
+                    let .Some(d) = Dither.parse(v) else { return .Err("--dither must be off, dots, woven or engraved") }
+                    o.dither = d
+                } else if a == "--dot" {
+                    let n = std.num.parse_u64(v) ?? 0
+                    if n < 1 || n > MAX_DOT { return .Err("--dot must be from 1 to $MAX_DOT") }
+                    o.dot = n
+                } else {
+                    let n = std.num.parse_u64(v) ?? 0
+                    if n != 2 && n != 4 && n != 8 && n != 16 { return .Err("--shades must be 2, 4, 8 or 16") }
+                    o.levels = n
+                }
+            }
+            "--dim" | "--grain" | "--strength" => {
                 let most = if a == "--dim" { MAX_DIM } else { 100 }
                 i += 1
                 if i >= args.len() { return .Err("$a needs a number from 0 to $most") }
                 let n = std.num.parse_u64(args[i]) ?? 999
                 if n > most { return .Err("$a must be from 0 to $most") }
-                if a == "--dim" { o.dim = n } else { o.grain = n }
+                match a {
+                    "--dim" => o.dim = n
+                    "--grain" => o.grain = n
+                    _ => o.strength = n
+                }
             }
             _ => match Mode.parse(a) {
                 .Some(m) => o.mode = m

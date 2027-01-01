@@ -19,7 +19,7 @@ pub const TILE: u64 = 1024
 /// How opaque the grain is at full strength, out of 255.
 pub const MAX_GRAIN: u64 = 44
 /// The paper's own shade, from 0 (black) to 1 (white).
-priv const PAPER_SHADE: f32 = 0.66
+pub const PAPER_SHADE: f32 = 0.66
 
 pub fn Mode.parse(s: str) -> Option<Mode> {
     match s {
@@ -74,26 +74,33 @@ pub fn tint(s: Settings) -> Tint {
     Tint { r: base.r * k, g: g * k, b: b * k, lift }
 }
 
-/// Gathers a level from 0 to 1 towards the nearest of 16 shades, as an e-ink panel shows.
+/// Gathers a level from 0 to 1 towards the nearest of `levels` shades, without dithering.
 ///
 /// The steps are rounded, not cut, because macOS applies this after the speckle is drawn and a
 /// hard edge would turn faint specks into harsh ones. The lightest and darkest steps are gentler
 /// still: pages and dark windows sit there.
-pub fn stepped(level: f32) -> f32 {
-    let x = std.num.clamp(level, 0.0, 1.0) * 15.0
-    let pull: f32 = if x < 1.0 || x > 14.0 { 0.35 } else { 0.92 }
+pub fn stepped(level: f32, levels: u64) -> f32 {
+    let steps = (levels - 1).to_f32()
+    let x = std.num.clamp(level, 0.0, 1.0) * steps
+    let pull: f32 = if steps > 3.0 && (x < 1.0 || x > steps - 1.0) { 0.35 } else { 0.92 }
     let turn: f32 = 6.2831853
-    (x - pull * (x * turn).sin() / turn) / 15.0
+    (x - pull * (x * turn).sin() / turn) / steps
 }
 
-priv fn scale(xs: Vec<f32>, gain: f32, lift: f32, shades: bool) -> Vec<f32> {
+priv fn scale(xs: Vec<f32>, gain: f32, lift: f32, s: Settings) -> Vec<f32> {
     let n = xs.len()
     let out: Vec<f32> = Vec.with_capacity(n)
+    let dithering = cut(s)
     for i in 0..n {
         let v = xs[i]
-        if shades && n > 1 {
+        if s.shades && n > 1 {
             // Step the input level, then read the display's own curve there.
-            let at = stepped(i.to_f32() / (n - 1).to_f32()) * (n - 1).to_f32()
+            let level = i.to_f32() / (n - 1).to_f32()
+            let shade = match dithering {
+                .Some(c) => c.shade(level)
+                .None => stepped(level, s.levels)
+            }
+            let at = shade * (n - 1).to_f32()
             let low = std.num.min(at.to_u64(), n - 2)
             let part = at - low.to_f32()
             v = xs[low] * (1.0 - part) + xs[low + 1] * part
@@ -103,13 +110,14 @@ priv fn scale(xs: Vec<f32>, gain: f32, lift: f32, shades: bool) -> Vec<f32> {
     out
 }
 
-/// `base` with `t` applied on top, so the display's own calibration is kept.
-pub fn tinted(base: Table, t: Tint, shades: bool) -> Table {
+/// `base` with these settings' tint and shades on top, so the display's own calibration is kept.
+pub fn tinted(base: Table, s: Settings) -> Table {
+    let t = tint(s)
     Table {
         display: base.display
-        r: scale(base.r, t.r, t.lift, shades)
-        g: scale(base.g, t.g, t.lift, shades)
-        b: scale(base.b, t.b, t.lift, shades)
+        r: scale(base.r, t.r, t.lift, s)
+        g: scale(base.g, t.g, t.lift, s)
+        b: scale(base.b, t.b, t.lift, s)
     }
 }
 
