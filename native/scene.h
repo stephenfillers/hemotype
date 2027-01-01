@@ -28,9 +28,12 @@ typedef struct {
 
 // A layer for scene_draw.
 CAMetalLayer *scene_layer(void);
-// Draws into the layer without waiting for it. False when the Mac can't; a frame that comes before the
+// Draws into the layer without waiting for it. Vials at rest cost little: their glass is traced once and kept, and
+// only their liquid is redone. False when the Mac can't; a frame that comes before the
 // last ones are done is skipped.
 bool scene_draw(Scene s, CAMetalLayer *layer);
+// Frees what the layer keeps between frames, for when no more are coming soon. The next one is traced anew.
+void scene_forget(CAMetalLayer *layer);
 // The same picture as an image, for the app icon and tests. Returns NULL when the Mac can't render it.
 // The caller releases the image.
 CGImageRef scene_render(Scene s, CGFloat scale) CF_RETURNS_RETAINED;

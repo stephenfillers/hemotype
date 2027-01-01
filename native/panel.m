@@ -215,7 +215,6 @@ static const double GRIP = 1.5;  // how high up a vial is held
 - (bool)alive {
     if (!self.window.visible || calm() || (self.row >= 0 && !case_out())) return false;
     if (self.row == ROW_HAND) return g_carried >= 0;
-    if (self.row == ROW_SHELF && g_carried >= 0) return self.busy;  // leave the graphics chip to the hand
     return true;
 }
 - (void)follow {
@@ -272,6 +271,7 @@ static const double GRIP = 1.5;  // how high up a vial is held
 - (void)paint {
     bool could = g_rendered;
     g_rendered = scene_draw(self.scene, (CAMetalLayer *)self.layer);
+    if (!self.alive) scene_forget((CAMetalLayer *)self.layer);
     if (g_rendered != could) for (NSView *v in self.superview.subviews) v.needsDisplay = YES;
 }
 @end
@@ -968,6 +968,7 @@ static void close_panel(void) {
     let_go();
     hide_case();
     [g_window orderOut:nil];
+    each_scene(^(HemotypeScene *v) { scene_forget((CAMetalLayer *)v.layer); });  // their clocks stop with the window
 }
 
 @interface HemotypeWindow : NSPanel

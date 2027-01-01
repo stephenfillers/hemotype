@@ -197,6 +197,48 @@ static float mixture(int i, float3 p, constant Scene &s) {
     }
 }
 
+// The same, over the stretch of a ray that lies in the liquid. What is nearest shows most.
+static float clouds(int i, float3 from, float3 d, float t, constant Scene &s) {
+    float cloud = 0, sum = 0;
+    for (int k = 0; k < 4; k++) {
+        float way = (k + 0.5) * min(t, 0.5) / 4.0, weight = exp(-way * THICK[s.kind[i]] * 0.8);
+        cloud += weight * mixture(i, from + d * way, s);
+        sum += weight;
+    }
+    return cloud / sum;
+}
+
+// The bubbles and flecks on that stretch.
+static float3 bubbles(int i, float3 from, float3 d, float t, constant Scene &s) {
+    const int kind = s.kind[i];
+    float3 color = 0, bright = glow_of(i, s);
+    for (int k = 0; k < BUBBLES[kind]; k++) {
+        float id = k + kind * 11.0, size = kind == ICHOR ? 0.005 + 0.007 * hash(id) : 0.006 + 0.011 * hash(id) * hash(id + 2.0), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
+        float rise = fract(hash(id + 3.0) + (kind == ICHOR ? -0.25 * s.stir[i] : kind == ARTERIAL ? 2.0 * s.time : s.time) * (0.03 + 0.05 * hash(id + 5.0)));
+        float3 b = float3(cos(a) * wide, 0.08 + rise * (LEVEL - 0.13), sin(a) * wide);
+        float along = dot(b - from, d);
+        if (along < 0 || along > t) continue;
+        float f = length(from + d * along - b) / size;
+        if (kind == ICHOR) {  // leaf gold, which flashes as it turns
+            float flash = pow(0.5 + 0.5 * sin(s.stir[i] * (0.8 + 1.6 * hash(id + 7.0)) + 6.28 * hash(id + 4.0)), 4.0);
+            color += float3(1.0, 0.86, 0.45) * (0.10 + (0.5 + 0.6 * s.lit[i]) * flash) * smoothstep(1.0, 0.5, f);
+            continue;
+        }
+        color += bright * (0.25 + 0.4 * s.lit[i]) * smoothstep(1.0, 0.8, f) * smoothstep(0.35, 0.95, f);
+    }
+    return color;
+}
+
+// The light of the liquid, whose color is `body` in even light and `lamp` strong, where `cloud` is its mixture.
+static float3 shine_of(int i, float3 body, float weight, float lamp, float cloud, constant Scene &s) {
+    float lit = s.lit[i], flare = s.kind[i] == LUMINOL ? s.flare[i] : 0.0;
+    float3 light = mix(body * cloud, mix(glow_of(i, s), float3(1), 0.4) * weight, lit * 0.55 * smoothstep(0.85, 1.25, lamp * cloud));
+    return light * mix(0.42 + 0.5 * flare, 1.18, lit);
+}
+
+// What a ray met of the liquid, for a vial at rest: its glass is traced once, and then only the liquid is redone.
+struct Wet { float3 from, way, body; float t, weight, lamp, most; };
+
 // Mercury lets no light in: it is a mirror.
 static float3 mirror(float3 d, float3 n, int i, constant Scene &s) {
     float3 r = reflect(d, n);
@@ -241,13 +283,13 @@ static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant 
     return p.y < 1.8 ? c * 0.5 + glow_of(i, s) * s.lit[i] * 0.12 : c;
 }
 
-// Follows one ray through vial `i`. `clear` is how much of what is behind still shows. `o` and `d` are in the vial's own frame, `mid` is where it stands.
-static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thread float &clear) {
+// Follows one ray through vial `i`. With `wet`, the light of the liquid is left out and described there instead.
+// `clear` is how much of what is behind still shows. `o` and `d` are in the vial's own frame, `mid` is where it stands.
+static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thread float &clear, thread Wet *wet) {
     enum Place { ROOM_AIR, GLASS, LIQUID, AIR };
     constexpr float EPS = 0.0008;
     const int kind = s.kind[i];
     float lit = s.lit[i];
-    float flare = kind == LUMINOL ? s.flare[i] : 0.0;
     clear = 0;
     float3 color = 0, left = 1;
     int place = ROOM_AIR;
@@ -282,36 +324,17 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thr
             float3 m = (from + o) * 0.5;
             float y = m.y / LEVEL;
             float lamp = 0.30 + 0.85 * exp(-y * 2.6) + 0.30 * exp(-abs(1.0 - y) * 7.0);
-            float cloud = 0, sum = 0;
-            for (int k = 0; k < 4; k++) {  // what is nearest shows most
-                float way = (k + 0.5) * min(t, 0.5) / 4.0, weight = exp(-way * THICK[kind] * 0.8);
-                cloud += weight * mixture(i, from + d * way, s);
-                sum += weight;
-            }
-            lamp *= cloud / sum;
             // Darker in the middle, where you look through the most of it.
             float core = smoothstep(0.15, 0.62, t);
-            float3 deep = DEEPS[kind], bright = glow_of(i, s);
-            float3 light = mix(bright, deep, core * (lit > 0 ? mix(0.9, 0.55, lit) : 0.9)) * lamp;
-            light = mix(light, mix(bright, float3(1), 0.4), lit * 0.55 * smoothstep(0.85, 1.25, lamp));
-            light *= mix(0.42 + 0.5 * flare, 1.18, lit);
-            float murk = 1.0 - exp(-t * THICK[kind]);
-            color += left * light * murk;
-            left *= 1.0 - murk;
-            for (int k = 0; k < BUBBLES[kind]; k++) {
-                float id = k + kind * 11.0, size = kind == ICHOR ? 0.005 + 0.007 * hash(id) : 0.006 + 0.011 * hash(id) * hash(id + 2.0), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
-                float rise = fract(hash(id + 3.0) + (kind == ICHOR ? -0.25 * s.stir[i] : kind == ARTERIAL ? 2.0 * s.time : s.time) * (0.03 + 0.05 * hash(id + 5.0)));
-                float3 b = float3(cos(a) * wide, 0.08 + rise * (LEVEL - 0.13), sin(a) * wide);
-                float along = dot(b - from, d);
-                if (along < 0 || along > t) continue;
-                float f = length(from + d * along - b) / size;
-                if (kind == ICHOR) {  // leaf gold, which flashes as it turns
-                    float flash = pow(0.5 + 0.5 * sin(s.stir[i] * (0.8 + 1.6 * hash(id + 7.0)) + 6.28 * hash(id + 4.0)), 4.0);
-                    color += float3(1.0, 0.86, 0.45) * (0.10 + (0.5 + 0.6 * lit) * flash) * smoothstep(1.0, 0.5, f);
-                    continue;
-                }
-                color += bright * (0.25 + 0.4 * lit) * smoothstep(1.0, 0.8, f) * smoothstep(0.35, 0.95, f);
+            float murk = 1.0 - exp(-t * THICK[kind]), weight = left.g * murk;
+            float3 body = mix(glow_of(i, s), DEEPS[kind], core * (lit > 0 ? mix(0.9, 0.55, lit) : 0.9)) * lamp * weight;
+            if (!wet) color += shine_of(i, body, weight, lamp, clouds(i, from, d, t, s), s) + bubbles(i, from, d, t, s);
+            else {
+                if (weight > wet->most) { wet->from = from; wet->way = d; wet->t = t; wet->lamp = lamp; wet->most = weight; }  // some rays cross it twice
+                wet->body += body;
+                wet->weight += weight;
             }
+            left *= 1.0 - murk;
         }
         float3 p = o;
         if (hit == 0) {
@@ -363,33 +386,33 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thr
     return color + left * (s.place == PLACE_NONE ? float3(0) : ROOM);
 }
 
-kernel void render(texture2d<float, access::write> to [[texture(0)]], constant Scene &s [[buffer(0)]],
-                   uint2 id [[thread_position_in_grid]]) {
-    float2 size = float2(to.get_width(), to.get_height());
-    float4 sum = 0;
+// Which vials a pass draws, a bit for each place, and where in the picture it starts.
+struct Part { uint x, y; int places; };
+static int place_at(float x, constant Scene &s) { return int(clamp(round(((x - s.width * 0.5) / s.pitch + s.shift) / s.spread + 1.5), 0.0, 3.0)); }
+
+// Everything seen through one spot of the picture.
+static float3 look(float2 at, constant Scene &s, thread float &clear, thread Wet *wet) {
     float3 d = normalize(float3(0, -s.down, -1));
-    const int N = s.samples;
-    for (int k = 0; k < N * N; k++) {
-        float2 at = (float2(id) + (float2(k % N, k / N) + 0.5) / N) / size * float2(s.width, s.height);
-        float3 aim = float3((at.x - s.width * 0.5) / s.pitch + s.shift, (s.floor - at.y) / s.pitch, 0);
-        int i = int(clamp(round(aim.x / s.spread + 1.5), 0.0, 3.0));
-        float3 mid = float3(stand(i, s), s.lift[i], 0), o = aim - d * 0.62, c;
-        // The vial rocks on its base, so turn the ray the other way instead.
-        float3 own = o - mid, way = d;
-        own.xy = turn(own.xy, -s.tilt[i]);
-        way.xy = turn(way.xy, -s.tilt[i]);
-        float clear = 1;
-        if (s.kind[i] >= 0 && abs(own.x) < 0.36 && own.y > -0.12 && own.y < 2.2) c = vial(own, way, i, mid, s, clear);
-        else c = backdrop(o, d, s);
-        for (int j = 0; j < 4; j++) {  // bloom
-            float2 a = max(abs(turn(aim.xy - float2(stand(j, s), s.lift[j]), -s.tilt[j]) - float2(0, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
-            float flare = s.kind[j] == LUMINOL ? 0.6 * s.flare[j] : 0.0;
-            c += glow_of(j, s) * max(s.lit[j], flare) * 0.13 * exp(-length(a) * 6.5) * (s.place == PLACE_CASE ? 0.0 : 1.0);
-        }
-        c = min(c, 1.0);
-        sum += float4(c, max(1.0 - clear, max(c.r, max(c.g, c.b))));
+    float3 aim = float3((at.x - s.width * 0.5) / s.pitch + s.shift, (s.floor - at.y) / s.pitch, 0);
+    int i = place_at(at.x, s);
+    float3 mid = float3(stand(i, s), s.lift[i], 0), o = aim - d * 0.62, c;
+    // The vial rocks on its base, so turn the ray the other way instead.
+    float3 own = o - mid, way = d;
+    own.xy = turn(own.xy, -s.tilt[i]);
+    way.xy = turn(way.xy, -s.tilt[i]);
+    clear = 1;
+    if (s.kind[i] >= 0 && abs(own.x) < 0.36 && own.y > -0.12 && own.y < 2.2) c = vial(own, way, i, mid, s, clear, wet);
+    else c = backdrop(o, d, s);
+    for (int j = 0; j < 4; j++) {  // bloom
+        float2 a = max(abs(turn(aim.xy - float2(stand(j, s), s.lift[j]), -s.tilt[j]) - float2(0, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
+        float flare = s.kind[j] == LUMINOL ? 0.6 * s.flare[j] : 0.0;
+        c += glow_of(j, s) * max(s.lit[j], flare) * 0.13 * exp(-length(a) * 6.5) * (s.place == PLACE_CASE ? 0.0 : 1.0);
     }
-    float4 all = sum / float(N * N);
+    return c;
+}
+
+// Fades the picture into the panel, and rounds its corners.
+static float4 finish(float4 all, uint2 id, float2 size, constant Scene &s) {
     float3 c = all.rgb;
     float x = abs((float(id.x) + 0.5) / size.x - 0.5) * 2.0, y = (float(id.y) + 0.5) / size.y;
     if (s.place == PLACE_ROOM) c = mix(c, ROOM, max(smoothstep(0.86, 0.99, y), smoothstep(0.90, 1.0, x)));
@@ -399,12 +422,73 @@ kernel void render(texture2d<float, access::write> to [[texture(0)]], constant S
     float round = at.y < s.height * 0.5 ? s.top : s.bottom;
     float2 corner = max(abs(at - float2(s.width, s.height) * 0.5) - float2(s.width, s.height) * 0.5 + round, 0.0);
     if (round > 0) out *= saturate((round - length(corner)) * size.x / s.width + 0.5);
-    to.write(out, id);
+    return out;
+}
+
+// The whole picture, or the vials of it that move.
+kernel void render(texture2d<float, access::write> to [[texture(0)]], constant Scene &s [[buffer(0)]],
+                   constant Part &part [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    id += uint2(part.x, part.y);
+    float2 size = float2(to.get_width(), to.get_height()), points = float2(s.width, s.height);
+    if (!(part.places >> place_at((float(id.x) + 0.5) / size.x * s.width, s) & 1)) return;
+    float4 sum = 0;
+    const int N = s.samples;
+    for (int k = 0; k < N * N; k++) {
+        float clear;
+        float3 c = min(look((float2(id) + (float2(k % N, k / N) + 0.5) / N) / size * points, s, clear, nullptr), 1.0);
+        sum += float4(c, max(1.0 - clear, max(c.r, max(c.g, c.b))));
+    }
+    to.write(finish(sum / float(N * N), id, size, s), id);
+}
+
+// The vials at rest, without the light of their liquids, and what each pixel sees of those.
+kernel void rest(texture2d<float, access::write> dry [[texture(0)]], texture2d<float, access::write> from [[texture(1)]],
+                 texture2d<float, access::write> way [[texture(2)]], texture2d<float, access::write> body [[texture(3)]],
+                 constant Scene &s [[buffer(0)]], uint2 id [[thread_position_in_grid]]) {
+    float2 size = float2(dry.get_width(), dry.get_height()), points = float2(s.width, s.height);
+    Wet all = {};
+    float3 sum = 0;
+    float part = 0, total = 0;
+    const int N = s.samples;
+    for (int k = 0; k < N * N; k++) {
+        float clear;
+        Wet wet = {};
+        sum += min(look((float2(id) + (float2(k % N, k / N) + 0.5) / N) / size * points, s, clear, &wet), 1.0);
+        if (wet.weight == 0) continue;
+        part += 1;
+        total += wet.weight;
+        all.from += wet.from * wet.weight; all.way += wet.way * wet.weight; all.t += wet.t * wet.weight; all.lamp += wet.lamp * wet.weight;
+        all.body += wet.body;
+    }
+    float n = N * N, one = 1.0 / max(total, 1e-6);
+    dry.write(float4(sum / n, part / n), id);
+    from.write(float4(all.from * one, all.t * one), id);
+    way.write(float4(all.way * one, total / n), id);
+    body.write(float4(all.body / n, all.lamp * one), id);
+}
+
+// A frame of the vials at rest: the picture above, with their liquids as they are now.
+kernel void drift(texture2d<float, access::write> to [[texture(4)]], texture2d<float> dry [[texture(0)]], texture2d<float> from [[texture(1)]],
+                  texture2d<float> way [[texture(2)]], texture2d<float> body [[texture(3)]],
+                  constant Scene &s [[buffer(0)]], constant Part &part [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    float2 size = float2(to.get_width(), to.get_height());
+    int i = place_at((float(id.x) + 0.5) / size.x * s.width, s);
+    if (!(part.places >> i & 1)) return;
+    float4 c = dry.read(id);
+    if (c.a > 0) {
+        float4 f = from.read(id), w = way.read(id), b = body.read(id);
+        float3 d = normalize(w.xyz), light = 0;
+        c.rgb += shine_of(i, b.rgb, w.w, b.a, clouds(i, f.xyz, d, f.w, s), s);
+        float off = 0.25 * s.width / (size.x * s.pitch);  // bubbles are small, so look at four spots
+        if (BUBBLES[s.kind[i]] > 0) for (int k = 0; k < 4; k++) light += bubbles(i, f.xyz + float3(k & 1 ? off : -off, k & 2 ? off : -off, 0), d, f.w, s);
+        c.rgb += light * 0.25 * c.a;
+    }
+    to.write(finish(float4(min(c.rgb, 1.0), 1), id, size, s), id);
 }
 )";
 
 static id<MTLCommandQueue> g_queue;
-static id<MTLComputePipelineState> g_pipeline;
+static id<MTLComputePipelineState> g_render, g_rest, g_drift;
 
 static bool ready(void) {
     static dispatch_once_t once;
@@ -412,27 +496,87 @@ static bool ready(void) {
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         NSError *e = nil;
         id<MTLLibrary> code = [gpu newLibraryWithSource:SHADER options:nil error:&e];
-        id<MTLFunction> f = [code newFunctionWithName:@"render"];
-        if (f) g_pipeline = [gpu newComputePipelineStateWithFunction:f error:&e];
-        if (g_pipeline) g_queue = [gpu newCommandQueue];
+        id<MTLComputePipelineState> (^make)(NSString *) = ^id<MTLComputePipelineState>(NSString *name) {
+            NSError *bad = nil;
+            id<MTLFunction> f = [code newFunctionWithName:name];
+            return f ? [gpu newComputePipelineStateWithFunction:f error:&bad] : nil;
+        };
+        g_render = make(@"render");
+        g_rest = make(@"rest");
+        g_drift = make(@"drift");
+        if (g_render && g_rest && g_drift) g_queue = [gpu newCommandQueue];
         else NSLog(@"Hemotype can't draw the vials: %@", e.localizedDescription);
     });
     return g_queue != nil;
 }
 
-static id<MTLCommandBuffer> draw_into(id<MTLTexture> picture, Scene s) {
-    id<MTLCommandBuffer> work = [g_queue commandBuffer];
+// The vials of a picture at rest: what the glass shows, and where each pixel looks into the liquid.
+@interface Rest : NSObject { @public Scene of; id<MTLTexture> parts[4]; }
+@end
+@implementation Rest
+@end
+
+typedef struct { uint32_t x, y; int32_t places; } Part;
+
+static void run(id<MTLCommandBuffer> work, id<MTLComputePipelineState> how, Scene s, Part part, id<MTLTexture> to, Rest *rest, NSUInteger w, NSUInteger h) {
     id<MTLComputeCommandEncoder> pass = [work computeCommandEncoder];
-    [pass setComputePipelineState:g_pipeline];
-    [pass setTexture:picture atIndex:0];
+    [pass setComputePipelineState:how];
+    if (how == g_render) [pass setTexture:to atIndex:0];
+    else for (int i = 0; i < 4; i++) [pass setTexture:rest->parts[i] atIndex:i];
+    if (how == g_drift) [pass setTexture:to atIndex:4];
     [pass setBytes:&s length:sizeof s atIndex:0];
-    [pass dispatchThreads:MTLSizeMake(picture.width, picture.height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [pass setBytes:&part length:sizeof part atIndex:1];
+    [pass dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     [pass endEncoding];
+}
+
+// Draws a picture. `rest` keeps what it can from one to the next; without it, everything is traced.
+static id<MTLCommandBuffer> draw_into(id<MTLTexture> picture, Scene s, Rest *rest) {
+    id<MTLCommandBuffer> work = [g_queue commandBuffer];
+    NSUInteger w = picture.width, h = picture.height;
+    Scene still = s;
+    still.time = 0;
+    int moving = 0;
+    bool whole = !rest || s.place == PLACE_NONE;
+    for (int i = 0; i < 4; i++) {
+        // Under these, what moves is less than a fifth of a pixel.
+        bool rests = fabsf(s.tilt[i]) < 0.0008f && fabsf(s.slope[i]) < 0.003f && s.ripple[i] < 0.0004f && s.lift[i] == 0;
+        still.tilt[i] = still.slope[i] = still.ripple[i] = still.stir[i] = still.flare[i] = still.lift[i] = 0;
+        still.lit[i] = roundf(s.lit[i]);
+        if (fabsf(s.lit[i] - still.lit[i]) > 0.003f) whole = true;  // its light is changing, and falls on the others
+        if (s.kind[i] < 0) continue;
+        if (!rests) moving |= 1 << i;
+        if (!rests && s.lit[i] > 0.003f) whole = true;
+    }
+    if (whole) {
+        run(work, g_render, s, (Part){0, 0, 15}, picture, nil, w, h);
+        return work;
+    }
+    if (rest->parts[0].width != w || rest->parts[0].height != h || memcmp(&rest->of, &still, sizeof still)) {
+        if (rest->parts[0].width != w || rest->parts[0].height != h) {
+            MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:w height:h mipmapped:NO];
+            d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            d.storageMode = MTLStorageModePrivate;
+            for (int i = 0; i < 4; i++) rest->parts[i] = [g_queue.device newTextureWithDescriptor:d];
+        }
+        rest->of = still;
+        run(work, g_rest, still, (Part){0, 0, 15}, nil, rest, w, h);
+    }
+    for (int i = 0; i < 4; i++) { s.lit[i] = still.lit[i]; }
+    run(work, g_drift, s, (Part){0, 0, 15 & ~moving}, picture, rest, w, h);
+    for (int i = 0; i < 4; i++) {
+        if (!(moving >> i & 1)) continue;
+        // Its column, which for the outer two reaches to the edge. The shader leaves out what belongs to a neighbor.
+        double scale = w / s.width, wide = s.spread * s.pitch, left = s.width / 2 + (i - 2 - s.shift / s.spread) * wide;
+        NSUInteger from = i == 0 ? 0 : (NSUInteger)MAX(0, floor(left * scale) - 1), to = i == 3 ? w : (NSUInteger)MIN(w, ceil((left + wide) * scale) + 1);
+        run(work, g_render, s, (Part){(uint32_t)from, 0, 1 << i}, picture, nil, to - from, h);
+    }
     return work;
 }
 
 // Counts the frames it still has under way.
 @interface SceneLayer : CAMetalLayer
+@property(strong) Rest *rest;
 @property(atomic) int pending;
 @end
 @implementation SceneLayer
@@ -441,6 +585,7 @@ static id<MTLCommandBuffer> draw_into(id<MTLTexture> picture, Scene s) {
 CAMetalLayer *scene_layer(void) {
     SceneLayer *layer = [SceneLayer layer];
     if (!ready()) return layer;
+    layer.rest = [Rest new];
     layer.device = g_queue.device;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = NO;  // a compute shader writes it
@@ -459,12 +604,16 @@ bool scene_draw(Scene s, CAMetalLayer *on) {
     if (!CGSizeEqualToSize(layer.drawableSize, size)) layer.drawableSize = size;
     id<CAMetalDrawable> next = [layer nextDrawable];
     if (!next) return true;
-    id<MTLCommandBuffer> work = draw_into(next.texture, s);
+    id<MTLCommandBuffer> work = draw_into(next.texture, s, layer.rest);
     @synchronized(layer) { layer.pending++; }
     [work addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; @synchronized(layer) { layer.pending--; } }];
     [work presentDrawable:next];
     [work commit];
     return true;
+}
+
+void scene_forget(CAMetalLayer *layer) {
+    if ([layer isKindOfClass:SceneLayer.class]) ((SceneLayer *)layer).rest = [Rest new];
 }
 
 CGImageRef scene_render(Scene s, CGFloat scale) {
@@ -474,7 +623,7 @@ CGImageRef scene_render(Scene s, CGFloat scale) {
     d.usage = MTLTextureUsageShaderWrite;
     d.storageMode = MTLStorageModeShared;
     id<MTLTexture> picture = [g_queue.device newTextureWithDescriptor:d];
-    id<MTLCommandBuffer> work = draw_into(picture, s);
+    id<MTLCommandBuffer> work = draw_into(picture, s, nil);
     [work commit];
     [work waitUntilCompleted];
     if (work.status != MTLCommandBufferStatusCompleted) return NULL;
