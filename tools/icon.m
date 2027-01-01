@@ -5,7 +5,7 @@
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
-        Scene s = {.width = 824, .height = 824, .floor = 738, .pitch = 332, .samples = 6, .time = 3, .spread = 5, .shift = 7.5 - 0.17};
+        Scene s = {.width = 824, .height = 824, .floor = 738, .pitch = 332, .samples = 6, .time = 3, .spread = 5, .shift = 7.5 - 0.17, .kind = {-1, -1, -1, 3}, .down = 0.145};
         s.lit[3] = 1;
         s.tilt[3] = 0.17;
         s.slope[3] = 0.20;

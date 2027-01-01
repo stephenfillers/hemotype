@@ -7,16 +7,27 @@ static NSString *const SHADER = @R"(
 #include <metal_stdlib>
 using namespace metal;
 
-struct Scene { float width, height, floor, pitch; float lit[4], tilt[4], slope[4], ripple[4], stir[4]; int samples; float time, spread, shift; };
+struct Scene { float width, height, floor, pitch; int kind[4]; int place; float lit[4], tilt[4], slope[4], ripple[4], stir[4], flare[4], lift[4]; int samples; float time, spread, shift, down, top, bottom; };
 
 constant float R = 0.33, WALL = 0.034, LEVEL = 1.08;
 constant float3 ROOM = float3(0.051, 0.059, 0.067);
-constant float3 GLOW[4] = { float3(0.96, 0.94, 0.86), float3(1.0, 0.60, 0.08), float3(1.0, 0.29, 0.05), float3(0.95, 0.05, 0.08) };
-// How fast each liquid closes up, from clear to thick, and how many bubbles it holds.
-constant float THICK[4] = { 1.5, 4.4, 5.5, 8.0 };
-constant int BUBBLES[4] = { 18, 6, 3, 0 };
+// The liquids, in the order of vials.h. First their color near the glass.
+constant float3 GLOWS[12] = {
+    float3(0.96, 0.94, 0.86), float3(1.0, 0.60, 0.08), float3(1.0, 0.29, 0.05), float3(0.95, 0.05, 0.08),
+    float3(1.0, 0.13, 0.07), float3(1.0, 0.36, 0.52), float3(1.0, 0.74, 0.12), float3(0.24, 0.80, 0.16),
+    float3(0.10, 0.36, 1.0), float3(0.36, 0.84, 1.0), float3(0.56, 0.24, 1.0), float3(0.74, 0.79, 0.84),
+};
 // The same light after a longer way through the liquid.
-constant float3 DEEP[4] = { float3(0.60, 0.60, 0.55), float3(0.62, 0.25, 0.01), float3(0.50, 0.07, 0.01), float3(0.30, 0.0, 0.02) };
+constant float3 DEEPS[12] = {
+    float3(0.60, 0.60, 0.55), float3(0.62, 0.25, 0.01), float3(0.50, 0.07, 0.01), float3(0.30, 0.0, 0.02),
+    float3(0.62, 0.02, 0.02), float3(0.66, 0.08, 0.24), float3(0.66, 0.36, 0.02), float3(0.03, 0.30, 0.05),
+    float3(0.01, 0.07, 0.52), float3(0.06, 0.34, 0.66), float3(0.20, 0.03, 0.52), float3(0.40, 0.44, 0.48),
+};
+// How fast each liquid closes up, from clear to thick, and how many bubbles (or flecks) it holds.
+constant float THICK[12] = { 1.5, 4.4, 5.5, 8.0, 5.0, 3.4, 4.0, 8.0, 5.0, 2.6, 5.0, 20.0 };
+constant int BUBBLES[12] = { 18, 6, 3, 0, 12, 4, 30, 0, 3, 10, 3, 0 };
+enum Kind { SALINE, PLASMA, IODINE, VENOUS, ARTERIAL, EOSIN, ICHOR, BILIVERDIN, HEMOCYANIN, LUMINOL, HEMERYTHRIN, MERCURY };
+enum Backing { PLACE_ROOM, PLACE_CASE, PLACE_NONE };
 
 // Where a vial stands. The app icon spreads them out to show just one.
 static float stand(int i, constant Scene &s) { return (float(i) - 1.5) * s.spread; }
@@ -48,8 +59,11 @@ static float3 lathe_normal(float3 p, float2 slope) {
 static float surface(float2 p, int i, constant Scene &s) {
     float t = s.time, edge = length(p) / (R - WALL);
     float wave = 0.55 * sin(p.x * 17.0 - t * 15.0) + 0.45 * sin(p.y * 15.0 + p.x * 9.0 + t * 12.0) + 0.5 * sin(length(p) * 24.0 - t * 18.0);
-    return LEVEL + s.slope[i] * p.x + 0.3 * s.slope[i] * p.y + s.ripple[i] * wave + 0.018 * pow(min(edge, 1.0), 9.0);
+    return LEVEL + s.slope[i] * p.x + 0.3 * s.slope[i] * p.y + s.ripple[i] * wave + (s.kind[i] == MERCURY ? -0.05 : 0.018) * pow(min(edge, 1.0), s.kind[i] == MERCURY ? 4.0 : 9.0);
 }
+
+// The color of the vial in place `i`, black if there is none.
+static float3 glow_of(int i, constant Scene &s) { return s.kind[i] < 0 ? float3(0) : GLOWS[s.kind[i]]; }
 
 // What glass and metal reflect: a dark room, a tall softbox each side and a faint ceiling.
 static float3 studio(float3 d) {
@@ -67,28 +81,9 @@ static float3 spill(float3 p, float3 n, constant Scene &s) {
     for (int i = 0; i < 4; i++) {
         float3 to = float3(stand(i, s), clamp(p.y, 0.2, LEVEL), 0) - p;
         float d = length(to);
-        c += GLOW[i] * s.lit[i] * (0.25 + 0.75 * saturate(dot(n, to / max(d, 1e-3)))) / (1.0 + 5.0 * d * d);
+        c += glow_of(i, s) * s.lit[i] * (0.25 + 0.75 * saturate(dot(n, to / max(d, 1e-3)))) / (1.0 + 5.0 * d * d);
     }
     return c;
-}
-
-static float3 backdrop(float3 o, float3 d, constant Scene &s) {
-    float3 wall = o + d * ((-1.5 - o.z) / min(d.z, -0.05));
-    float3 c = ROOM;
-    for (int i = 0; i < 4; i++) {
-        float2 a = float2(wall.x - stand(i, s), wall.y - clamp(wall.y, 0.2, 0.9));
-        c += GLOW[i] * s.lit[i] * 0.13 * exp(-dot(a, a) * 2.4);
-    }
-    if (d.y > -0.001) return c;
-    float3 p = o - d * (o.y / d.y);
-    float3 f = ROOM * (1.0 + 0.7 * exp(-(p.z - 0.6) * (p.z - 0.6) * 0.9));
-    for (int i = 0; i < 4; i++) {
-        float e = max(length(p.xz - float2(stand(i, s), 0)) - R * 0.9, 0.0);
-        f *= 1.0 - 0.72 * exp(-e * 9.0);
-        f += GLOW[i] * s.lit[i] * (0.24 * exp(-e * 2.8) + 0.34 * exp(-e * 11.0));
-        f += GLOW[i] * 0.05 * (1.0 - s.lit[i]) * exp(-e * 9.0);
-    }
-    return mix(f, c, smoothstep(-0.6, -1.5, p.z));
 }
 
 static float noise(float3 p) {
@@ -99,19 +94,88 @@ static float noise(float3 p) {
     return mix(mix(mix(n[0], n[1], f.x), mix(n[2], n[3], f.x), f.y), mix(mix(n[4], n[5], f.x), mix(n[6], n[7], f.x), f.y), f.z);
 }
 
-// How light or dark the liquid is at a spot, around 1. Saline is clear, plasma cloudy, iodine still
-// mixing, and venous blood thick and slow. Shaking a vial stirs it.
+// The case: dark foam, cut to the outline of each vial, which lies half sunk in it. Lit from above.
+static float cutout(float2 p) { return smin(smin(outside(p), crimp(p), 0.05), lid(p), 0.05) - 0.022; }
+static float3 foam(float3 o, float3 d, constant Scene &s) {
+    float3 p = o + d * (-o.z / min(d.z, -0.05));
+    int i = int(clamp(round(p.x / s.spread + 1.5), 0.0, 3.0));
+    float x = p.x - stand(i, s), y = p.y;
+    float2 q = float2(abs(x), y);
+    float e = cutout(q);
+    float grit = hash(floor(p.x * 90.0) + 71.0 * floor(p.y * 90.0)), coarse = noise(float3(p.xy * 26.0, 1.0));
+    float3 c = float3(0.128, 0.135, 0.147) * (0.74 + 0.26 * grit + 0.26 * coarse);
+    float2 n = normalize(float2((cutout(q + float2(0.004, 0)) - cutout(q - float2(0.004, 0))) * sign(x), cutout(q + float2(0, 0.004)) - cutout(q - float2(0, 0.004))) + 1e-5);
+    if (e > 0) {
+        c *= 1.0 - 0.35 * exp(-e * 30.0);                                  // the foam rounds off into the cut
+        c += float3(0.17, 0.178, 0.186) * smoothstep(0.022, 0.006, e) * saturate(-n.y * 0.8 + 0.25);  // its lower lip catches the light
+        c += glow_of(i, s) * s.lit[i] * 0.20 * exp(-e * 11.0);
+        return c;
+    }
+    // Inside, the wall curves down to the bottom: the side that faces up is lit, the other in shadow.
+    float deep = smoothstep(0.0, -0.26, e);
+    float face = mix(saturate(0.30 - 0.75 * n.y), 0.34, deep);
+    c *= 0.10 + 0.55 * face * smoothstep(0.0, -0.05, e);
+    return c + glow_of(i, s) * (0.02 + 0.30 * s.lit[i]) * smoothstep(1.6, 0.2, y);
+}
+
+static float3 backdrop(float3 o, float3 d, constant Scene &s) {
+    if (s.place == PLACE_CASE) return foam(o, d, s);
+    if (s.place == PLACE_NONE) return 0;
+    float3 wall = o + d * ((-1.5 - o.z) / min(d.z, -0.05));
+    float3 c = ROOM;
+    for (int i = 0; i < 4; i++) {
+        float2 a = float2(wall.x - stand(i, s), wall.y - clamp(wall.y, 0.2, 0.9));
+        c += glow_of(i, s) * s.lit[i] * 0.13 * exp(-dot(a, a) * 2.4);
+    }
+    if (d.y > -0.001) return c;
+    float3 p = o - d * (o.y / d.y);
+    float3 f = ROOM * (1.0 + 0.7 * exp(-(p.z - 0.6) * (p.z - 0.6) * 0.9));
+    for (int i = 0; i < 4; i++) {
+        if (s.kind[i] < 0) continue;
+        float e = max(length(p.xz - float2(stand(i, s), 0)) - R * 0.9, 0.0);
+        f *= 1.0 - 0.72 * exp(-e * 9.0);
+        f += glow_of(i, s) * s.lit[i] * (0.24 * exp(-e * 2.8) + 0.34 * exp(-e * 11.0));
+        f += glow_of(i, s) * 0.05 * (1.0 - s.lit[i]) * exp(-e * 9.0);
+    }
+    return mix(f, c, smoothstep(-0.6, -1.5, p.z));
+}
+
+// Threads that fold into each other, between 0 and 1. Higher `thin` makes finer ones.
+static float swirl(float3 p, float3 size, float fold, float thin, float t) {
+    float3 w = float3(noise(p * 3.6 + float3(0, -t * 0.22, 0)), noise(p * 3.6 + float3(7, t * 0.18, 3)), noise(p * 3.6 + float3(2, 9, t * 0.2)));
+    return pow(1.0 - abs(2.0 * noise(p * size + fold * w) - 1.0), thin);
+}
+
+// How light or dark the liquid is at a spot, around 1. Shaking a vial stirs it.
 static float mixture(int i, float3 p, constant Scene &s) {
     float t = s.stir[i];
-    if (i == 0) return 1.0;
-    if (i == 1) return 0.62 + 0.50 * noise(p * 5.0 + float3(0, -t * 0.3, t * 0.2)) + 0.28 * noise(p * 11.0 + float3(t * 0.3, 0, 4));
-    if (i == 2) {
-        float3 w = float3(noise(p * 3.6 + float3(0, -t * 0.22, 0)), noise(p * 3.6 + float3(7, t * 0.18, 3)), noise(p * 3.6 + float3(2, 9, t * 0.2)));
-        float v = noise(p * float3(4.0, 2.4, 4.0) + 3.4 * w);
-        return 0.50 + 1.25 * pow(1.0 - abs(2.0 * v - 1.0), 5.0);
+    switch (s.kind[i]) {
+        case PLASMA: return 0.62 + 0.50 * noise(p * 5.0 + float3(0, -t * 0.3, t * 0.2)) + 0.28 * noise(p * 11.0 + float3(t * 0.3, 0, 4));
+        case IODINE: return 0.50 + 1.25 * swirl(p, float3(4.0, 2.4, 4.0), 3.4, 5.0, t);
+        case VENOUS: return 0.66 + 0.55 * noise(p * float3(2.6, 1.7, 2.6) + float3(0, -t * 0.12, t * 0.07));
+        case ARTERIAL: return 0.70 + 0.55 * noise(p * float3(4.5, 2.2, 4.5) + float3(0, -t * 1.1, t * 0.4));
+        case EOSIN: return 0.50 + 1.7 * swirl(p + float3(0, t * 0.03, 0), float3(7.0, 1.3, 7.0), 2.4, 9.0, t * 0.7);
+        case ICHOR: return 0.72 + 0.5 * noise(p * 3.0 + float3(0, -t * 0.2, t * 0.1));
+        case BILIVERDIN: {
+            float a = noise(p * 2.8 + float3(0, t * 0.10, 0)), b = noise(p * 7.0 + float3(3, t * 0.14, t * 0.05));
+            return 0.38 + 1.15 * a * (0.55 + 0.75 * b);
+        }
+        case HEMOCYANIN: {
+            float a = 0.65 * noise(p * 4.0 + float3(0, -t * 0.14, t * 0.10)) + 0.35 * noise(p * 9.0 + float3(t * 0.12, 0, 5));
+            return 0.42 + 1.15 * smoothstep(0.34, 0.72, a);
+        }
+        case LUMINOL: return (0.66 + 0.5 * noise(p * 5.0 + float3(0, -t * 0.5, t * 0.3))) * (1.0 + 1.6 * s.flare[i]);
+        case HEMERYTHRIN: return 0.48 + 1.15 * swirl(p.zyx, float3(3.0, 3.4, 3.0), 4.4, 3.0, t * 0.8);
+        default: return 1.0;
     }
-    float slow = noise(p * float3(2.6, 1.7, 2.6) + float3(0, -t * 0.12, t * 0.07));
-    return 0.66 + 0.55 * slow;
+}
+
+// Mercury lets no light in: it is a mirror.
+static float3 mirror(float3 d, float3 n, int i, constant Scene &s) {
+    float3 r = reflect(d, n);
+    float band = 0.30 * exp(-pow((atan2(n.x, max(n.z, 0.0) + 1e-3) + 0.15) * 2.6, 2.0));
+    float3 c = studio(r) * 0.55 + float3(0.9, 0.95, 1.0) * (band + 0.10 + 0.16 * saturate(r.y));
+    return c * mix(0.55, 1.25, s.lit[i]) + glow_of(i, s) * s.lit[i] * 0.16;
 }
 
 static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant Scene &s) {
@@ -129,14 +193,17 @@ static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant 
     float wrap = 0.5 + 0.5 * dot(n, normalize(float3(-0.5, 0.75, 0.55)));
     float3 c = float3(0.20, 0.215, 0.235) * (0.25 + 1.0 * wrap * wrap) + studio(r) * (0.018 + 0.12 * fresnel) + 0.25 * glow;
     if (q.y > 2.0) c += 0.05 * smoothstep(0.006, 0.0, abs(q.x - 0.20)) + 0.035 * step(q.x, 0.20);
-    return p.y < 1.8 ? c * 0.5 + GLOW[i] * s.lit[i] * 0.12 : c;
+    return p.y < 1.8 ? c * 0.5 + glow_of(i, s) * s.lit[i] * 0.12 : c;
 }
 
-// Follows one ray through vial `i`. `o` and `d` are in the vial's own frame, `mid` is where it stands.
-static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
+// Follows one ray through vial `i`. `clear` is how much of what is behind still shows. `o` and `d` are in the vial's own frame, `mid` is where it stands.
+static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thread float &clear) {
     enum Place { ROOM_AIR, GLASS, LIQUID, AIR };
     constexpr float EPS = 0.0008;
+    const int kind = s.kind[i];
     float lit = s.lit[i];
+    float flare = kind == LUMINOL ? s.flare[i] : 0.0;
+    clear = 0;
     float3 color = 0, left = 1;
     int place = ROOM_AIR;
     float back = s.tilt[i];
@@ -172,33 +239,39 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             float lamp = 0.30 + 0.85 * exp(-y * 2.6) + 0.30 * exp(-abs(1.0 - y) * 7.0);
             float cloud = 0, sum = 0;
             for (int k = 0; k < 4; k++) {  // what is nearest shows most
-                float way = (k + 0.5) * min(t, 0.5) / 4.0, weight = exp(-way * THICK[i] * 0.8);
+                float way = (k + 0.5) * min(t, 0.5) / 4.0, weight = exp(-way * THICK[kind] * 0.8);
                 cloud += weight * mixture(i, from + d * way, s);
                 sum += weight;
             }
             lamp *= cloud / sum;
             // Darker in the middle, where you look through the most of it.
             float core = smoothstep(0.15, 0.62, t);
-            float3 deep = DEEP[i], bright = GLOW[i];
+            float3 deep = DEEPS[kind], bright = glow_of(i, s);
             float3 light = mix(bright, deep, core * (lit > 0 ? mix(0.9, 0.55, lit) : 0.9)) * lamp;
             light = mix(light, mix(bright, float3(1), 0.4), lit * 0.55 * smoothstep(0.85, 1.25, lamp));
-            light *= mix(0.42, 1.18, lit);
-            float murk = 1.0 - exp(-t * THICK[i]);
+            light *= mix(0.42 + 0.5 * flare, 1.18, lit);
+            float murk = 1.0 - exp(-t * THICK[kind]);
             color += left * light * murk;
             left *= 1.0 - murk;
-            for (int k = 0; k < BUBBLES[i]; k++) {
-                float id = k + i * 11.0, size = 0.006 + 0.011 * hash(id) * hash(id + 2.0), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
-                float rise = fract(hash(id + 3.0) + s.time * (0.03 + 0.05 * hash(id + 5.0)));
+            for (int k = 0; k < BUBBLES[kind]; k++) {
+                float id = k + kind * 11.0, size = kind == ICHOR ? 0.005 + 0.007 * hash(id) : 0.006 + 0.011 * hash(id) * hash(id + 2.0), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
+                float rise = fract(hash(id + 3.0) + (kind == ICHOR ? -0.25 * s.stir[i] : kind == ARTERIAL ? 2.0 * s.time : s.time) * (0.03 + 0.05 * hash(id + 5.0)));
                 float3 b = float3(cos(a) * wide, 0.08 + rise * (LEVEL - 0.13), sin(a) * wide);
                 float along = dot(b - from, d);
                 if (along < 0 || along > t) continue;
                 float f = length(from + d * along - b) / size;
+                if (kind == ICHOR) {  // leaf gold, which flashes as it turns
+                    float flash = pow(0.5 + 0.5 * sin(s.stir[i] * (0.8 + 1.6 * hash(id + 7.0)) + 6.28 * hash(id + 4.0)), 4.0);
+                    color += float3(1.0, 0.86, 0.45) * (0.10 + (0.5 + 0.6 * lit) * flash) * smoothstep(1.0, 0.5, f);
+                    continue;
+                }
                 color += bright * (0.25 + 0.4 * lit) * smoothstep(1.0, 0.8, f) * smoothstep(0.35, 0.95, f);
             }
         }
         float3 p = o;
         if (hit == 0) {
             o.xy = turn(o.xy, back); d.xy = turn(d.xy, back);
+            clear = left.g;
             return color + left * backdrop(o + mid, d, s);
         }
         if (hit == 4) return color + left * fitting(p, d, NORMAL(solid, p), i, mid, s);
@@ -213,6 +286,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
             n = normalize(float3(surface(p.xz - e.xy, i, s) - surface(p.xz + e.xy, i, s), 0.008, surface(p.xz - e.yx, i, s) - surface(p.xz + e.yx, i, s)));
             to = place == LIQUID ? AIR : LIQUID;
         }
+        if (kind == MERCURY && to == LIQUID) return color + left * mirror(d, dot(n, d) > 0 ? -n : n, i, s);
         next = to == GLASS ? 1.5 : to == LIQUID ? 1.34 : 1.0;
         if (dot(n, d) > 0) n = -n;
         float face = saturate(dot(n, -d)), base = pow((now - next) / (now + next), 2.0), f = base + (1.0 - base) * pow(1.0 - face, 5.0);
@@ -226,7 +300,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
         color += left * f * shine * (hit == 3 ? 1.6 : 1.0);
         if (hit == 3) {  // the liquid's skin catches light, most of all where it meets the glass
             float ring = smoothstep(0.80, 0.97, length(p.xz) / (R - WALL));
-            color += left * mix(GLOW[i], float3(0.8), 0.35) * (0.09 + 0.62 * ring) * mix(0.45, 1.0, lit);
+            color += left * mix(glow_of(i, s), float3(0.8), 0.35) * (0.09 + 0.62 * ring) * mix(0.45, 1.0, lit);
             left *= 0.85;
         }
         if (place == ROOM_AIR) color += float3(0.42, 0.46, 0.50) * smoothstep(0.34, 0.06, face) * mix(1.0, 0.5, smoothstep(0.3, 0.0, p.y));
@@ -236,72 +310,126 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s) {
         o = p - n * 0.003;
         if (place == ROOM_AIR) {
             o.xy = turn(o.xy, back); d.xy = turn(d.xy, back);
+            clear = left.g;
             // Glass in a dark room is drawn by its lamps, which it bends into view at the edges.
             return color + left * (backdrop(o + mid, d, s) + 0.42 * max(studio(d) - 0.16, 0.0));
         }
     }
-    return color + left * ROOM;
+    return color + left * (s.place == PLACE_NONE ? float3(0) : ROOM);
 }
 
 kernel void render(texture2d<float, access::write> to [[texture(0)]], constant Scene &s [[buffer(0)]],
                    uint2 id [[thread_position_in_grid]]) {
     float2 size = float2(to.get_width(), to.get_height());
-    float3 sum = 0, d = normalize(float3(0, -0.145, -1));
+    float4 sum = 0;
+    float3 d = normalize(float3(0, -s.down, -1));
     const int N = s.samples;
     for (int k = 0; k < N * N; k++) {
         float2 at = (float2(id) + (float2(k % N, k / N) + 0.5) / N) / size * float2(s.width, s.height);
         float3 aim = float3((at.x - s.width * 0.5) / s.pitch + s.shift, (s.floor - at.y) / s.pitch, 0);
         int i = int(clamp(round(aim.x / s.spread + 1.5), 0.0, 3.0));
-        float3 mid = float3(stand(i, s), 0, 0), o = aim - d * 0.62, c;
+        float3 mid = float3(stand(i, s), s.lift[i], 0), o = aim - d * 0.62, c;
         // The vial rocks on its base, so turn the ray the other way instead.
         float3 own = o - mid, way = d;
         own.xy = turn(own.xy, -s.tilt[i]);
         way.xy = turn(way.xy, -s.tilt[i]);
-        if (abs(own.x) < 0.36 && aim.y > -0.12 && aim.y < 2.2) c = vial(own, way, i, mid, s);
+        float clear = 1;
+        if (s.kind[i] >= 0 && abs(own.x) < 0.36 && own.y > -0.12 && own.y < 2.2) c = vial(own, way, i, mid, s, clear);
         else c = backdrop(o, d, s);
         for (int j = 0; j < 4; j++) {  // bloom
-            float2 a = max(abs(turn(aim.xy - float2(stand(j, s), 0), -s.tilt[j]) - float2(0, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
-            c += GLOW[j] * s.lit[j] * 0.13 * exp(-length(a) * 6.5);
+            float2 a = max(abs(turn(aim.xy - float2(stand(j, s), s.lift[j]), -s.tilt[j]) - float2(0, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
+            float flare = s.kind[j] == LUMINOL ? 0.6 * s.flare[j] : 0.0;
+            c += glow_of(j, s) * max(s.lit[j], flare) * 0.13 * exp(-length(a) * 6.5) * (s.place == PLACE_CASE ? 0.0 : 1.0);
         }
-        sum += min(c, 1.0);
+        c = min(c, 1.0);
+        sum += float4(c, max(1.0 - clear, max(c.r, max(c.g, c.b))));
     }
-    float3 c = sum / float(N * N);
+    float4 all = sum / float(N * N);
+    float3 c = all.rgb;
     float x = abs((float(id.x) + 0.5) / size.x - 0.5) * 2.0, y = (float(id.y) + 0.5) / size.y;
-    c = mix(c, ROOM, max(smoothstep(0.86, 0.99, y), smoothstep(0.90, 1.0, x)));
+    if (s.place == PLACE_ROOM) c = mix(c, ROOM, max(smoothstep(0.86, 0.99, y), smoothstep(0.90, 1.0, x)));
     float grain = (fract(sin(dot(float2(id), float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
-    to.write(float4(c + grain, 1), id);
+    float4 out = s.place == PLACE_NONE ? all : float4(c + grain, 1);
+    float2 at = (float2(id) + 0.5) / size * float2(s.width, s.height);
+    float round = at.y < s.height * 0.5 ? s.top : s.bottom;
+    float2 corner = max(abs(at - float2(s.width, s.height) * 0.5) - float2(s.width, s.height) * 0.5 + round, 0.0);
+    if (round > 0) out *= saturate((round - length(corner)) * size.x / s.width + 0.5);
+    to.write(out, id);
 }
 )";
 
-CGImageRef scene_render(Scene s, CGFloat scale) {
-    static id<MTLCommandQueue> queue;
-    static id<MTLComputePipelineState> pipeline;
-    static id<MTLTexture> picture;
+static id<MTLCommandQueue> g_queue;
+static id<MTLComputePipelineState> g_pipeline;
+
+static bool ready(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         NSError *e = nil;
         id<MTLLibrary> code = [gpu newLibraryWithSource:SHADER options:nil error:&e];
         id<MTLFunction> f = [code newFunctionWithName:@"render"];
-        if (f) pipeline = [gpu newComputePipelineStateWithFunction:f error:&e];
-        if (pipeline) queue = [gpu newCommandQueue];
+        if (f) g_pipeline = [gpu newComputePipelineStateWithFunction:f error:&e];
+        if (g_pipeline) g_queue = [gpu newCommandQueue];
         else NSLog(@"Hemotype can't draw the vials: %@", e.localizedDescription);
     });
-    if (!queue) return NULL;
-    NSUInteger w = (NSUInteger)lround(s.width * scale), h = (NSUInteger)lround(s.height * scale);
-    if (!picture || picture.width != w || picture.height != h) {
-        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
-        d.usage = MTLTextureUsageShaderWrite;
-        d.storageMode = MTLStorageModeShared;
-        picture = [queue.device newTextureWithDescriptor:d];
-    }
-    id<MTLCommandBuffer> work = [queue commandBuffer];
+    return g_queue != nil;
+}
+
+static id<MTLCommandBuffer> draw_into(id<MTLTexture> picture, Scene s) {
+    id<MTLCommandBuffer> work = [g_queue commandBuffer];
     id<MTLComputeCommandEncoder> pass = [work computeCommandEncoder];
-    [pass setComputePipelineState:pipeline];
+    [pass setComputePipelineState:g_pipeline];
     [pass setTexture:picture atIndex:0];
     [pass setBytes:&s length:sizeof s atIndex:0];
-    [pass dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [pass dispatchThreads:MTLSizeMake(picture.width, picture.height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     [pass endEncoding];
+    return work;
+}
+
+// Counts the frames it still has under way.
+@interface SceneLayer : CAMetalLayer
+@property(atomic) int pending;
+@end
+@implementation SceneLayer
+@end
+
+CAMetalLayer *scene_layer(void) {
+    SceneLayer *layer = [SceneLayer layer];
+    if (!ready()) return layer;
+    layer.device = g_queue.device;
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;  // a compute shader writes it
+    layer.opaque = NO;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    layer.colorspace = space;
+    CGColorSpaceRelease(space);
+    return layer;
+}
+
+bool scene_draw(Scene s, CAMetalLayer *on) {
+    if (!ready()) return false;
+    SceneLayer *layer = (SceneLayer *)on;
+    if (layer.pending > 1) return true;
+    CGSize size = CGSizeMake(round(s.width * layer.contentsScale), round(s.height * layer.contentsScale));
+    if (!CGSizeEqualToSize(layer.drawableSize, size)) layer.drawableSize = size;
+    id<CAMetalDrawable> next = [layer nextDrawable];
+    if (!next) return true;
+    id<MTLCommandBuffer> work = draw_into(next.texture, s);
+    @synchronized(layer) { layer.pending++; }
+    [work addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; @synchronized(layer) { layer.pending--; } }];
+    [work presentDrawable:next];
+    [work commit];
+    return true;
+}
+
+CGImageRef scene_render(Scene s, CGFloat scale) {
+    if (!ready()) return NULL;
+    NSUInteger w = (NSUInteger)lround(s.width * scale), h = (NSUInteger)lround(s.height * scale);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+    d.usage = MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> picture = [g_queue.device newTextureWithDescriptor:d];
+    id<MTLCommandBuffer> work = draw_into(picture, s);
     [work commit];
     [work waitUntilCompleted];
     if (work.status != MTLCommandBufferStatusCompleted) return NULL;
@@ -309,7 +437,7 @@ CGImageRef scene_render(Scene s, CGFloat scale) {
     [picture getBytes:bytes.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
     CGDataProviderRef from = CGDataProviderCreateWithCFData((__bridge CFDataRef)bytes);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, from, NULL, false, kCGRenderingIntentDefault);
+    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrderDefault, from, NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(space);
     CGDataProviderRelease(from);
     return image;

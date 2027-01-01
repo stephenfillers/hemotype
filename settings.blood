@@ -4,6 +4,49 @@ namespace hemotype
 @derive(std.Json, Copy, Eq, Show)
 pub struct Slot { pub minute: u64, pub mode: Mode }
 
+/// The four vials within reach: the ones on the panel, and the ones the number shortcuts pick.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Shelf {
+    pub first: Mode = Mode.Saline
+    pub second: Mode = Mode.Plasma
+    pub third: Mode = Mode.Iodine
+    pub fourth: Mode = Mode.Venous
+}
+
+/// The vial in place `i`, from 0 to 3.
+pub fn Shelf.at(s: Shelf, i: u64) -> Mode {
+    match i {
+        0 => s.first
+        1 => s.second
+        2 => s.third
+        _ => s.fourth
+    }
+}
+
+priv fn Shelf.fill(mut s: Shelf, i: u64, m: Mode) {
+    match i {
+        0 => s.first = m
+        1 => s.second = m
+        2 => s.third = m
+        _ => s.fourth = m
+    }
+}
+
+/// Puts a vial in place `i`. If it was already on the shelf, the two change places.
+pub fn Shelf.put(mut s: Shelf, i: u64, m: Mode) {
+    let out = s.at(i)
+    for j in 0..4u64 { if s.at(j) == m { s.fill(j, out) } }
+    s.fill(i, m)
+}
+
+/// Whether every vial is there only once.
+pub fn Shelf.sound(s: Shelf) -> bool {
+    for i in 0..4u64 {
+        for j in 0..i { if s.at(i) == s.at(j) { return false } }
+    }
+    true
+}
+
 /// Everything the panel can change. Saved between launches. Amounts are percentages.
 @derive(std.Json, Copy, Eq, Show)
 pub struct Settings {
@@ -21,6 +64,7 @@ pub struct Settings {
     /// How wide each dither dot is, in pixels.
     pub dot: u64 = 3
     pub strength: u64 = 60
+    pub shelf: Shelf = Shelf {}
     pub scheduled: bool = false
     pub day: Slot = Slot { minute: 420, mode: Mode.Saline }
     pub evening: Slot = Slot { minute: 1080, mode: Mode.Plasma }
@@ -31,7 +75,7 @@ pub struct Settings {
 
 /// One thing on the panel. The order matches `V_*` in `native/hemotype.h`.
 @derive(Copy, Eq, Show)
-pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength }
+pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength, Shelf1, Shelf2, Shelf3, Shelf4 }
 
 pub const DAY_MINUTES: u64 = 1440
 
@@ -49,6 +93,7 @@ pub fn Settings.safe(s: Settings) -> Settings {
     }
     c.strength = std.num.min(s.strength, 100)
     c.dot = std.num.clamp(s.dot, 1, MAX_DOT)
+    if !s.shelf.sound() { c.shelf = Shelf {} }
     c.day.minute = s.day.minute % DAY_MINUTES
     c.evening.minute = s.evening.minute % DAY_MINUTES
     c.night.minute = s.night.minute % DAY_MINUTES
@@ -80,6 +125,10 @@ pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
         .Dither => s.dither = Dither.at(v)
         .Dot => s.dot = v
         .Strength => s.strength = v
+        .Shelf1 => s.shelf.put(0, Mode.at(v))
+        .Shelf2 => s.shelf.put(1, Mode.at(v))
+        .Shelf3 => s.shelf.put(2, Mode.at(v))
+        .Shelf4 => s.shelf.put(3, Mode.at(v))
     }
     s = s.safe()
 }
@@ -101,7 +150,8 @@ pub fn Settings.slot_at(s: Settings, minute: u64) -> Slot {
     best ?? latest
 }
 
-/// The numbers the panel shows, in `Key` order, then the trial's seconds left.
+/// The numbers the panel shows, in `Key` order, then the trial's seconds left and how much blue
+/// light each look cuts.
 pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
     let on: u64 = if s.on { 1 } else { 0 }
     let shades: u64 = if s.shades { s.levels } else { 0 }
@@ -109,8 +159,10 @@ pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
     let all: Vec<u64> = [
         on, s.mode.index(), s.grain, s.matte, s.warmth, s.drain, s.dim, shades, scheduled,
         s.day.minute, s.evening.minute, s.night.minute,
-        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength, trial,
+        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength,
+        s.shelf.first.index(), s.shelf.second.index(), s.shelf.third.index(), s.shelf.fourth.index(), trial,
     ]
+    for i in 0..MODES { all.push(blue_cut(s, Mode.at(i))) }
     [x.to_i32() for x in all]
 }
 

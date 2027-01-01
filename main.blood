@@ -5,7 +5,8 @@ Hemotype: an e-ink screen for your Mac, in the menu bar
 
   hemotype            open Hemotype in the menu bar with your saved settings
   hemotype on [LOOK] [OPTIONS]
-                      try a look without saving it. LOOK: saline, plasma, iodine, venous
+                      try a look without saving it. LOOK: saline, plasma, iodine, venous, arterial,
+                      eosin, ichor, biliverdin, hemocyanin, luminol, hemerythrin or mercury
       --grain 0-100   fine random speckle
       --dim 0-40      darken
       --no-gray       keep the screen's own colors
@@ -21,7 +22,7 @@ Hemotype: an e-ink screen for your Mac, in the menu bar
 Shortcuts (Control-Option-Command plus):
   Return  keep a new look. Until you have once, it turns off after 30 seconds
   P       true color and back
-  1 2 3 4 Saline, Plasma, Iodine, Venous
+  1 2 3 4 the vials on your shelf
   S       limited shades on and off
   .       quit and restore
 
@@ -81,10 +82,10 @@ priv fn status(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoE
 }
 
 priv fn preview() needs { std.sys.Stdio } {
-    let modes: Vec<Mode> = [.Saline, .Plasma, .Iodine, .Venous]
-    for m in modes {
+    for i in 0..MODES {
+        let m = Mode.at(i)
         let t = tint(Settings { mode: m })
-        std.sys.Stdio.eprintln("$m: white r=${t.r} g=${t.g} b=${t.b}, black raised ${t.lift}")
+        std.sys.Stdio.eprintln("$m: white r=${t.r} g=${t.g} b=${t.b}, black raised ${t.lift}, ${blue_cut(Settings {}, m)}% less blue light")
     }
 }
 

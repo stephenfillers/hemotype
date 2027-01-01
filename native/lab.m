@@ -1,9 +1,6 @@
 #import "lab.h"
 #import "logo.h"
 
-static const int ACCENT[] = {0xE2D2AA, 0xFFAE2B, 0xFF6A2C, 0xF02A42};
-
-NSColor *lab_fluid(int look) { return rgb(ACCENT[look & 3]); }
 NSColor *lab_ink(CGFloat alpha) { return [rgb(0xF0F4F6) colorWithAlphaComponent:alpha]; }
 // Digits keep one width, so values don't jitter while a slider moves.
 NSFont *lab_font(CGFloat size, NSFontWeight weight) { return [NSFont monospacedDigitSystemFontOfSize:size weight:weight]; }
@@ -39,15 +36,15 @@ static void knob(NSRect r) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
-void lab_name(NSRect r, NSString *name, bool picked, bool near) {
-    NSFont *f = lab_font(11.5, picked ? NSFontWeightSemibold : NSFontWeightMedium);
+void lab_name(NSRect r, NSString *name, CGFloat size, bool picked, CGFloat lit) {
+    NSFont *f = lab_font(size, picked ? NSFontWeightSemibold : NSFontWeightMedium);
     CGFloat w = [name sizeWithAttributes:@{NSFontAttributeName: f}].width + 18;
     if (picked) fill(NSMakeRect(NSMidX(r) - w / 2, NSMidY(r) - 10, w, 20), 10, lab_ink(0.92));
-    lab_text(name, f, picked ? night() : lab_ink(near ? 1 : 0.66), NSInsetRect(r, -6, 0), NSTextAlignmentCenter);
+    lab_text(name, f, picked ? night() : lab_ink(lit), NSInsetRect(r, -12, 0), NSTextAlignmentCenter);
 }
 
-void lab_plain_vial(NSRect r, int look, bool lit) {
-    fill(r, 12, [rgb(ACCENT[look & 3]) colorWithAlphaComponent:lit ? 1 : 0.2]);
+void lab_plain_vial(NSRect r, NSColor *color, bool lit) {
+    fill(r, 12, [color colorWithAlphaComponent:lit ? 1 : 0.2]);
 }
 
 void lab_track(CGFloat x, CGFloat end, CGFloat at, CGFloat y, NSColor *color, bool live) {
@@ -93,6 +90,23 @@ NSBezierPath *lab_card(NSSize size, CGFloat top) {
 void lab_case(NSBezierPath *card) {
     [rgb(0x0D0F11) set];  // ROOM in scene.m, so the picture has no edge
     [card fill];
+}
+
+void lab_case_button(NSRect r, NSString *label, NSColor *dot, bool open) {
+    fill(r, NSHeight(r) / 2, lab_ink(open ? 0.92 : 0.10));
+    NSColor *ink = open ? night() : lab_ink(0.95);
+    CGFloat x = NSMinX(r) + 11, y = NSMidY(r);
+    if (dot) {
+        fill(NSMakeRect(x, y - 4, 8, 8), 4, dot);
+    } else {  // four vials from above
+        for (int i = 0; i < 4; i++) fill(NSMakeRect(x + (i & 1) * 5, y - 4.5 + (i >> 1) * 5, 4, 4), 2, ink);
+    }
+    lab_text(label, lab_font(12, NSFontWeightMedium), ink, NSMakeRect(x + 15, NSMinY(r), NSWidth(r) - 32, NSHeight(r)), NSTextAlignmentLeft);
+}
+
+void lab_meter(NSRect r, CGFloat part, NSColor *color) {
+    fill(r, NSHeight(r) / 2, lab_ink(0.12));
+    if (part > 0) fill(NSMakeRect(NSMinX(r), NSMinY(r), MAX(NSHeight(r), NSWidth(r) * part), NSHeight(r)), NSHeight(r) / 2, color);
 }
 
 void lab_group(CGFloat width, CGFloat top, CGFloat bottom) {

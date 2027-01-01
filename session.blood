@@ -2,7 +2,7 @@ namespace hemotype
 
 /// Something that happened while Hemotype was waiting.
 @derive(Copy, Eq, Show)
-pub enum Event { Tick, Toggle, Keep, Quit, DisplaysChanged, Shades, Pick { mode: Mode }, Set { key: Key, value: u64 } }
+pub enum Event { Tick, Toggle, Keep, Quit, DisplaysChanged, Shades, Pick { place: u64 }, Set { key: Key, value: u64 } }
 
 /// What the app should do next, beyond matching the screen to the settings.
 @derive(Copy, Eq, Show)
@@ -45,8 +45,8 @@ pub fn Session.step(mut s: Session, e: Event, now: u64, minute: u64) -> Step {
         }
         .Toggle => s.set.on = !s.set.on
         .Shades => s.set.shades = !s.set.shades
-        .Pick { mode } => {
-            s.set.mode = mode
+        .Pick { place } => {
+            s.set.mode = s.set.shelf.at(place)
             s.set.on = true
         }
         .Set { key, value } => {

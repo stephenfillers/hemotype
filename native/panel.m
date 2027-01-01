@@ -7,17 +7,38 @@
 #import "logo.h"
 #import "lab.h"
 #import "scene.h"
+#import <QuartzCore/QuartzCore.h>
 
 static int32_t g_shown[V_COUNT];
 static NSStatusItem *g_item;
-static NSPanel *g_window;
-static NSView *g_content;
+static NSPanel *g_window, *g_case_window;
+static NSView *g_content, *g_case;
+static int g_place = 3;       // the place on the shelf that was picked last
+static int g_carried = -1;    // the vial in the user's hand
 
-static NSString *const LOOKS[] = {@"Saline", @"Plasma", @"Iodine", @"Venous"};
 static NSString *const HOURS[] = {@"Dawn", @"Dusk", @"Night"};
 enum { WIDTH = 356, EDGE = 28 };
 // From the top: the card's edge, the floor the vials stand on, and the end of the picture. Its tiles cover the vials and their names.
 enum { LAB_TOP = 8, LAB_FLOOR = LAB_TOP + 222, LAB_END = LAB_FLOOR + 44, LAB_TILE = LAB_FLOOR - 178 };
+
+// The case, from the top: its title, three rows of slots with a name under each, and the label of the
+// look that is on. The vials are laid out by color.
+enum { CASE_WIDTH = 348, CASE_TOP = 56, CASE_ROW = 176, CASE_STEP = 76, CASE_LABEL = CASE_TOP + 3 * CASE_ROW + 16, CASE_HEIGHT = CASE_LABEL + 130 };
+static const int SLOTS[VIAL_COUNT] = {0, 11, 6, 1, 2, 4, 3, 5, 10, 9, 8, 7};
+// Where the first tile starts, so that the four are centered.
+enum { CASE_EDGE = (CASE_WIDTH - 4 * CASE_STEP) / 2 };
+
+static int vial_at(int i) { return MAX(0, MIN(VIAL_COUNT - 1, i)); }
+static NSColor *fluid(int look) { return rgb(VIALS[vial_at(look)].accent); }
+// The place on the shelf where a vial stands, or -1 if it's in the case.
+static int place_of(int look) {
+    for (int i = 0; i < 4; i++) if (g_shown[V_SHELF + i] == look) return i;
+    return -1;
+}
+static bool is_lit(int look) { return g_shown[V_ON] && g_shown[V_LOOK] == look; }
+static void refresh_all(void);
+static void place_hand(void);
+static void toggle_case(void);
 
 // MARK: controls
 
@@ -26,11 +47,10 @@ enum { LAB_TOP = 8, LAB_FLOOR = LAB_TOP + 222, LAB_END = LAB_FLOOR + 44, LAB_TIL
 @property(copy) NSString *label;
 - (int)shown;
 - (void)report:(int)value;
-- (void)refresh;  // the panel's: shows the new values everywhere
 @end
 
 // The color of switches and sliders, gray while the look is off.
-static NSColor *accent(void) { return g_shown[V_ON] ? lab_fluid(g_shown[V_LOOK]) : rgb(0x9AA2A8); }
+static NSColor *accent(void) { return g_shown[V_ON] ? fluid(g_shown[V_LOOK]) : rgb(0x9AA2A8); }
 // Unlimited shades leave nothing to dither.
 static bool dithers(void) { return g_shown[V_SHADES] && g_shown[V_DITHER]; }
 
@@ -47,144 +67,386 @@ static bool dithers(void) { return g_shown[V_SHADES] && g_shown[V_DITHER]; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (int)shown { return g_shown[self.key]; }
-- (void)refresh { self.needsDisplay = YES; }
 - (void)report:(int)value {
     g_shown[self.key] = value;
     hemotype_push(EV_SET + self.key, value);
-    if ([self.superview respondsToSelector:@selector(refresh)]) [(HemotypeControl *)self.superview refresh];
+    refresh_all();
 }
 @end
 
-static bool g_rendered;  // whether this Mac can draw the 3D vials
+static bool g_rendered = true;  // whether this Mac can draw the 3D vials
 
-// A vial's motion: how far it leans, how steeply its liquid stands, and how fast both change.
-typedef struct { double lean, leaning, slope, sloping, ripple, stir; } Motion;
+// A vial's motion: how far it leans, how steeply its liquid stands, how high it is off its base, and how
+// fast those change. It belongs to the vial, so it carries on wherever the vial goes.
+typedef struct { double lean, leaning, slope, sloping, ripple, stir, lift, falling; float lit; } Motion;
+static Motion g_motion[VIAL_COUNT];
 
-// How each liquid moves: how fast it swings back, how soon it rests, and how easily it ripples.
-// Saline is lively, venous blood thick and slow.
-static const struct { double swing, rest, ripple; } LIQUID[] = {{190, 1.0, 0.021}, {150, 1.5, 0.016}, {135, 1.8, 0.014}, {80, 3.4, 0.006}};
+static bool calm(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
 
 // Moves a vial on by `step` seconds. It rocks on its base like a stiff spring; the liquid is a slower
 // one, thrown about by the rocking, and breaks into ripples as it goes.
-static void move_vial(Motion *m, int look, double step) {
+static void move_vial(int look, double step) {
+    Motion *m = &g_motion[look];
+    const Vial *v = &VIALS[look];
     const double part = 1.0 / 480;
+    // The lamps fade over, like gas catching.
+    m->lit = is_lit(look) + (m->lit - is_lit(look)) * exp(-step * 6);
     for (; step > 0; step -= part) {
         double dt = MIN(step, part), pull = -420 * m->lean - 7.5 * m->leaning;
+        if (look == g_carried) pull = -90 * m->lean - 7.5 * m->leaning;  // held by the cap, it swings wider
         m->leaning += pull * dt;
         m->lean += m->leaning * dt;
+        if (look == g_carried && fabs(m->lean) > 0.35) { m->lean = copysign(0.35, m->lean); m->leaning = 0; }
+        if (m->lift > 0 || m->falling > 0) {
+            m->falling -= 16 * dt;
+            m->lift += m->falling * dt;
+            if (m->lift <= 0) {  // it lands, bounces a little, and the liquid takes the shock
+                m->sloping += (look & 1 ? 1 : -1) * m->falling * 2.2;
+                m->lift = 0;
+                m->falling = m->falling < -0.8 ? -0.28 * m->falling : 0;
+            }
+        }
         // Liquid stays level while the glass leans, and lags behind when it jerks.
-        m->sloping += (-LIQUID[look].swing * (m->slope - 0.9 * m->lean) - LIQUID[look].rest * m->sloping - 1.5 * pull) * dt;
+        m->sloping += (-v->swing * (m->slope - 0.9 * m->lean) - v->rest * m->sloping - 1.5 * pull) * dt;
         m->slope = MAX(-0.55, MIN(0.55, m->slope + m->sloping * dt));
-        m->ripple += (LIQUID[look].ripple * MIN(fabs(m->sloping), 4) - 1.5 * m->ripple) * dt;
+        m->ripple += (v->ripple * MIN(fabs(m->sloping), 4) - 1.5 * m->ripple) * dt;
         m->stir += (0.5 + 1.6 * MIN(fabs(m->sloping), 4)) * dt;
     }
 }
 
-// The picture of the vials. It moves only while the panel is open.
+// Whether a vial is doing more than drifting.
+static bool is_moving(int look) {
+    const Motion *m = &g_motion[look];
+    // Below this the movement is a fraction of a pixel.
+    bool still = fabs(m->leaning) < 0.05 && fabs(m->sloping) < 0.15 && fabs(m->slope) < 0.012 && m->ripple < 0.0015;
+    return !still || m->lift > 0 || fabs(m->lit - is_lit(look)) > 0.01;
+}
+
+static void fill_place(Scene *s, int i, int look) {
+    s->kind[i] = look;
+    if (look < 0) return;
+    const Motion *m = &g_motion[look];
+    s->lit[i] = m->lit;
+    s->tilt[i] = m->lean;
+    s->slope[i] = m->slope;
+    s->ripple[i] = MIN(m->ripple, 0.02);
+    s->stir[i] = 5 + m->stir;
+    s->flare[i] = MIN(1, m->ripple / 0.012);
+    s->lift[i] = m->lift;
+}
+
+// A picture of up to four vials: the shelf, a row of the case, or the one being carried. It moves only
+// while there is something to see.
 @interface HemotypeScene : NSView
-- (void)shake:(int)vial by:(double)push;
+@property int row;  // in the case, or one of these
+- (void)follow;
 @end
+enum { ROW_SHELF = -1, ROW_HAND = -2 };
+static const double GRIP = 1.5;  // how high up a vial is held
 @implementation HemotypeScene {
-    Motion _motion[4];
-    float _lit[4];
-    NSTimer *_clock;
+    CADisplayLink *_clock;
     CFTimeInterval _last, _time;
+    bool _skip;
+}
+- (instancetype)initWithFrame:(NSRect)f {
+    if ((self = [super initWithFrame:f])) self.wantsLayer = YES;
+    return self;
+}
+- (CALayer *)makeBackingLayer { return scene_layer(); }
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    self.layer.contentsScale = self.window.backingScaleFactor ?: 2;
+    [self paint];
 }
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)p { (void)p; return nil; }
-- (bool)calm { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
-- (void)follow {
-    self.needsDisplay = YES;
-    if (_clock || !self.window.visible || self.calm) return;
-    _last = CACurrentMediaTime();
-    _clock = [NSTimer timerWithTimeInterval:1.0 / 60 target:self selector:@selector(tick) userInfo:nil repeats:YES];
-    [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSRunLoopCommonModes];
+// The vial in place `i`, or -1 if that's empty.
+- (int)lookAt:(int)i {
+    if (self.row == ROW_HAND) return i == 1 ? g_carried : -1;
+    int look = self.row == ROW_SHELF ? g_shown[V_SHELF + i] : SLOTS[4 * self.row + i];
+    if (look == g_carried || (self.row >= 0 && place_of(look) >= 0)) return -1;
+    return look;
 }
-- (void)shake:(int)vial by:(double)push {
-    if (self.calm) return;
-    Motion *m = &_motion[vial & 3];
-    m->leaning = MAX(-2.2, MIN(2.2, m->leaning + push));
-    [self follow];
+- (bool)busy {
+    for (int i = 0; i < 4; i++) { int look = [self lookAt:i]; if (look >= 0 && is_moving(look)) return true; }
+    return false;
+}
+// The shelf always drifts; a row of the case only while one of its vials is lit.
+- (bool)alive {
+    if (!self.window.visible || calm()) return false;
+    if (self.row == ROW_HAND) return g_carried >= 0;
+    if (self.row == ROW_SHELF && g_carried >= 0) return self.busy;  // leave the graphics chip to the hand
+    if (self.row < 0 || self.busy) return true;
+    for (int i = 0; i < 4; i++) { int look = [self lookAt:i]; if (look >= 0 && is_lit(look)) return true; }
+    return false;
+}
+- (void)follow {
+    if (_clock) return;  // the next frame is on its way
+    if (self.alive) {
+        _last = CACurrentMediaTime();
+        _clock = [self displayLinkWithTarget:self selector:@selector(tick)];
+        _clock.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
+        [_clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    [self paint];
 }
 - (void)tick {
-    if (!self.window.visible || self.calm) { [_clock invalidate]; _clock = nil; }
-    self.needsDisplay = YES;
+    if (!self.alive) { [_clock invalidate]; _clock = nil; [self paint]; return; }
+    // Drifting looks the same at half the rate.
+    if (self.row == ROW_HAND) place_hand();
+    _skip = !_skip && !self.busy && self.row != ROW_HAND;
+    if (!_skip) [self paint];
 }
-- (void)drawRect:(NSRect)dirty {
-    (void)dirty;
+// Moves the vials on to now and describes the picture.
+- (Scene)scene {
     CFTimeInterval now = CACurrentMediaTime(), step = _clock ? MIN(now - _last, 0.1) : 0;
     _last = now;
     _time += step;
-    Scene s = {.width = NSWidth(self.bounds), .height = NSHeight(self.bounds), .floor = LAB_FLOOR - LAB_TOP,
-               .pitch = (WIDTH - 2 * EDGE - 3 * 10) / 4.0 + 10, .samples = _clock ? 2 : 3, .time = 3 + _time, .spread = 1};
-    for (int i = 0; i < 4; i++) {
-        float want = g_shown[V_ON] && g_shown[V_LOOK] == i;
-        // The lamps fade over, like gas catching.
-        _lit[i] = _clock ? want + (_lit[i] - want) * exp(-step * 6) : want;
-        s.lit[i] = _lit[i];
-        if (_clock) move_vial(&_motion[i], i, step); else _motion[i] = (Motion){.stir = _motion[i].stir};
-        s.tilt[i] = _motion[i].lean;
-        s.stir[i] = 5 + _motion[i].stir;
-        s.slope[i] = _motion[i].slope;
-        s.ripple[i] = MIN(_motion[i].ripple, 0.02);
+    Scene s = {.width = NSWidth(self.bounds), .height = NSHeight(self.bounds), .floor = LAB_FLOOR - LAB_TOP - 1,
+               .pitch = (WIDTH - 2 * EDGE - 3 * 10) / 4.0 + 10, .samples = _clock ? 2 : 3, .time = 3 + _time, .spread = 1, .down = 0.145};
+    if (self.row == ROW_HAND) {
+        s.place = PLACE_NONE;
+        s.spread = 4;  // nothing beside it to cut it off
+        s.shift = -2;  // onto place 1
+    } else if (self.row >= 0) {
+        s.place = PLACE_CASE;
+        s.pitch = 64;
+        s.spread = CASE_STEP / 64.0;
+        s.floor = CASE_ROW - 32;
+        s.down = 0;  // they lie in the foam
+        s.top = self.row == 0 ? 16 : 0;
+        s.bottom = self.row == 2 ? 16 : 0;
+    } else {
+        s.top = 23;  // inside the panel's rim
     }
-    CGImageRef image = scene_render(s, self.window.backingScaleFactor ?: 2);
-    g_rendered = image != NULL;
-    if (!image) { [self title]; return; }
-    [NSGraphicsContext saveGraphicsState];
-    NSAffineTransform *here = [NSAffineTransform transform];
-    [here translateXBy:-NSMinX(self.frame) yBy:-NSMinY(self.frame)];
-    NSBezierPath *card = lab_card(self.superview.bounds.size, LAB_TOP);
-    [card transformUsingAffineTransform:here];
-    [card addClip];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(card.bounds, 1, 1) xRadius:23 yRadius:23] addClip];  // inside the rim
-    [[[NSImage alloc] initWithCGImage:image size:self.bounds.size] drawInRect:self.bounds fromRect:NSZeroRect
-        operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    [NSGraphicsContext restoreGraphicsState];
-    CGImageRelease(image);
-    [self title];
+    for (int i = 0; i < 4; i++) {
+        int look = [self lookAt:i];
+        if (look >= 0 && _clock) move_vial(look, step);
+        if (look >= 0 && (!_clock || self.row >= 0)) g_motion[look] = (Motion){.stir = g_motion[look].stir, .lit = _clock ? g_motion[look].lit : is_lit(look)};
+        fill_place(&s, i, look);
+    }
+    if (self.row == ROW_HAND) {  // held by the neck, so that is what stays put and the base swings
+        s.shift -= GRIP * sin(s.tilt[1]);
+        s.floor = s.height / 2 + GRIP * s.pitch * cos(s.tilt[1]);
+    }
+    return s;
 }
-- (void)title {
-    lab_text(@"Hemotype", lab_font(17, NSFontWeightSemibold), lab_ink(0.95), NSMakeRect(EDGE - 4, 16, 200, 24), NSTextAlignmentLeft);
+- (void)paint {
+    bool could = g_rendered;
+    g_rendered = scene_draw(self.scene, (CAMetalLayer *)self.layer);
+    if (g_rendered != could) for (NSView *v in self.superview.subviews) v.needsDisplay = YES;
 }
 @end
 
+static void each_scene(void (^use)(HemotypeScene *)) {
+    for (NSView *home in @[g_content ?: NSNull.null, g_case ?: NSNull.null]) {
+        if (![home isKindOfClass:NSView.class]) continue;
+        for (NSView *v in home.subviews) if ([v isKindOfClass:HemotypeScene.class]) use((HemotypeScene *)v);
+    }
+}
+
+static void shake(int look, double push) {
+    if (look < 0 || calm()) return;
+    Motion *m = &g_motion[look];
+    m->leaning = MAX(-2.2, MIN(2.2, m->leaning + push));
+    each_scene(^(HemotypeScene *s) { if (s.alive) [s follow]; });
+}
+
+// Lets a vial drop into its place on the shelf from just above it. In the case it is held by the foam.
+static void drop_vial(int look) {
+    if (calm() || place_of(look) < 0) return;
+    g_motion[look].lift = 0.16;
+    g_motion[look].falling = 0;
+}
+
+// Puts a vial in a place on the shelf, and the one that was there wherever it came from.
+static void shelve(int look, int place) {
+    int was = g_shown[V_SHELF + place], from = place_of(look);
+    if (from == place) return;
+    if (from >= 0) g_shown[V_SHELF + from] = was;
+    g_shown[V_SHELF + place] = look;
+    hemotype_push(EV_SET + V_SHELF + place, look);
+    drop_vial(look);
+    drop_vial(was);
+    if (is_lit(look)) g_place = place;
+    refresh_all();
+}
+
+// The vial in the user's hand floats in a window of its own, over the panel and the case.
+static NSPanel *g_hand;
+static NSPoint g_hand_at;
+enum { HAND_WIDTH = 200, HAND_HEIGHT = 264 };
+
+// Moving a window is slow, so it happens once a frame however many times the pointer reports.
+static void place_hand(void) {
+    [g_hand setFrameOrigin:NSMakePoint(g_hand_at.x - HAND_WIDTH / 2.0, g_hand_at.y - HAND_HEIGHT / 2.0)];
+}
+
+static void carry(int look, NSPoint at) {
+    if (!g_hand) {
+        g_hand = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, HAND_WIDTH, HAND_HEIGHT)
+                                            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                              backing:NSBackingStoreBuffered defer:NO];
+        g_hand.releasedWhenClosed = NO;
+        g_hand.opaque = NO;
+        g_hand.backgroundColor = NSColor.clearColor;
+        g_hand.hasShadow = NO;
+        g_hand.hidesOnDeactivate = NO;
+        g_hand.ignoresMouseEvents = YES;
+        g_hand.level = PANEL_LEVEL + 1;
+        g_hand.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        HemotypeScene *s = [[HemotypeScene alloc] initWithFrame:NSMakeRect(0, 0, HAND_WIDTH, HAND_HEIGHT)];
+        s.row = ROW_HAND;
+        g_hand.contentView = s;
+    }
+    if (g_carried != look) {
+        g_carried = look;
+        g_hand_at = at;
+        refresh_all();
+    }
+    // Its base trails behind.
+    Motion *m = &g_motion[look];
+    if (!calm()) m->leaning = MAX(-3, MIN(3, m->leaning - 0.04 * (at.x - g_hand_at.x)));
+    g_hand_at = at;
+    if (g_hand.visible) return;  // it catches up with the pointer on its next frame
+    place_hand();
+    [g_hand orderFrontRegardless];
+    [(HemotypeScene *)g_hand.contentView follow];
+}
+
+static void let_go(void) {
+    if (g_carried < 0) return;
+    drop_vial(g_carried);
+    g_carried = -1;
+    [g_hand orderOut:nil];
+    refresh_all();
+}
+
+// One vial's spot: a place on the shelf, or a slot in the case. Click to try the look on, drag to move
+// the vial.
 @interface HemotypeTile : HemotypeControl
-@property int look;
+@property int place;  // on the shelf, or -1
+@property(nonatomic) int look;
+@property bool target;  // a carried vial is over it
 @end
 @implementation HemotypeTile {
     bool _near;  // the pointer is over it
+    NSPoint _from;
 }
+- (int)look { return self.place >= 0 ? g_shown[V_SHELF + self.place] : _look; }
+// A slot whose vial is out on the shelf.
+- (bool)empty { return self.place < 0 && place_of(_look) >= 0; }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds
         options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways owner:self userInfo:nil]];
 }
-- (void)shake:(double)push {
-    for (NSView *v in self.superview.subviews) {
-        if ([v isKindOfClass:HemotypeScene.class]) [(HemotypeScene *)v shake:self.look by:push];
-    }
-}
-// The pointer knocks the vial the way it is going.
+- (void)knock:(double)push { if (self.place >= 0 && self.look != g_carried) shake(self.look, push); }
+// The pointer knocks a vial on the shelf the way it is going.
 - (void)mouseEntered:(NSEvent *)e {
     _near = true;
     self.needsDisplay = YES;
     bool left = [self convertPoint:e.locationInWindow fromView:nil].x < NSMidX(self.bounds);
-    [self shake:left ? 1.8 : -1.8];
+    [self knock:left ? 1.8 : -1.8];
 }
-- (void)mouseMoved:(NSEvent *)e { [self shake:MAX(-0.35, MIN(0.35, e.deltaX * 0.03))]; }
+- (void)mouseMoved:(NSEvent *)e { [self knock:MAX(-0.35, MIN(0.35, e.deltaX * 0.03))]; }
 - (void)mouseExited:(NSEvent *)e { (void)e; _near = false; self.needsDisplay = YES; }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
-    bool picked = self.shown == self.look;
-    if (!g_rendered) lab_plain_vial(NSMakeRect(8, 12, NSWidth(self.bounds) - 16, 156), self.look, picked && g_shown[V_ON]);
-    lab_name(NSMakeRect(0, NSHeight(self.bounds) - 24, NSWidth(self.bounds), 22), self.label, picked, _near);
+    int look = self.look;
+    bool shelf = self.place >= 0, picked = g_shown[V_LOOK] == look && !self.empty;
+    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
+    if (!g_rendered && !self.empty && look != g_carried) lab_plain_vial(NSMakeRect(8, 12, w - 16, h - 44), fluid(look), is_lit(look));
+    if (self.target) {
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(NSMakeRect(0, 0, w, h - (shelf ? 27 : 24)), 1, 1) xRadius:12 yRadius:12];
+        ring.lineWidth = 1.5;
+        [[fluid(g_carried) colorWithAlphaComponent:0.9] set];
+        [ring stroke];
+    }
+    lab_name(NSMakeRect(0, h - (shelf ? 24 : 21), w, shelf ? 22 : 20), VIALS[look].name, shelf ? 11.5 : 10.5, picked, self.empty ? 0.28 : _near ? 1 : 0.66);
 }
-- (void)mouseDown:(NSEvent *)e { (void)e; [self report:self.look]; [self shake:1.2]; }
+- (void)pick {
+    if (self.empty) return;
+    if (self.place >= 0) g_place = self.place;
+    [self report:self.look];
+    [self knock:1.2];
+}
+- (void)mouseDown:(NSEvent *)e { _from = e.locationInWindow; }
+// The tile that a carried vial would land on.
+- (HemotypeTile *)under:(NSPoint)at {
+    for (NSWindow *w in @[self.window, self.window == g_window ? g_case_window ?: self.window : g_window ?: self.window]) {
+        if (!w.visible) continue;
+        for (NSView *v in w.contentView.subviews) {
+            if (![v isKindOfClass:HemotypeTile.class]) continue;
+            NSRect r = [w convertRectToScreen:[v convertRect:v.bounds toView:nil]];
+            if (NSPointInRect(at, NSInsetRect(r, -4, -4))) return (HemotypeTile *)v;
+        }
+    }
+    return nil;
+}
+// Where dropping the carried vial on `t` would shelve it, and which vial that is. A vial from the shelf
+// can also be dropped on one in the case, to trade them.
+- (bool)trade:(HemotypeTile *)t look:(int *)look place:(int *)place {
+    if (!t || t == self) return false;
+    if (t.place >= 0) { *look = g_carried; *place = t.place; return true; }
+    if (self.place < 0 || t.empty) return false;
+    *look = t.look;
+    *place = self.place;
+    return true;
+}
+- (void)aim:(HemotypeTile *)t {
+    int look, place;
+    if (![self trade:t look:&look place:&place]) t = nil;
+    for (NSView *home in @[g_content ?: self, g_case ?: self]) {
+        for (NSView *v in home.subviews) {
+            if (![v isKindOfClass:HemotypeTile.class]) continue;
+            HemotypeTile *other = (HemotypeTile *)v;
+            if (other.target == (other == t)) continue;
+            other.target = other == t;
+            other.needsDisplay = YES;
+            if (other == t) [other knock:1.0];  // it makes way
+        }
+    }
+}
+- (void)mouseDragged:(NSEvent *)e {
+    if (self.empty) return;
+    NSPoint p = e.locationInWindow;
+    if (g_carried < 0 && hypot(p.x - _from.x, p.y - _from.y) < 5) return;
+    NSPoint at = [self.window convertPointToScreen:p];
+    carry(self.look, at);
+    [self aim:[self under:at]];
+}
+- (void)mouseUp:(NSEvent *)e {
+    if (g_carried < 0) {
+        if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) [self pick];
+        return;
+    }
+    int look, place;
+    bool trade = [self trade:[self under:[self.window convertPointToScreen:e.locationInWindow]] look:&look place:&place];
+    [self aim:nil];
+    let_go();
+    if (trade) shelve(look, place);
+}
+- (NSString *)accessibilityLabel { return VIALS[self.look].name; }
+- (NSString *)accessibilityHelp { return self.empty ? @"On the shelf" : VIALS[self.look].lore; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityRadioButtonRole; }
-- (id)accessibilityValue { return @(self.shown == self.look); }
-- (BOOL)accessibilityPerformPress { [self report:self.look]; return YES; }
+- (id)accessibilityValue { return @(g_shown[V_LOOK] == self.look); }
+- (BOOL)accessibilityPerformPress { [self pick]; return YES; }
+@end
+
+// Opens the case. While a look that isn't on the shelf is on, it says which.
+@interface HemotypeCaseButton : HemotypeControl
+@end
+@implementation HemotypeCaseButton
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    bool away = place_of(g_shown[V_LOOK]) < 0;
+    lab_case_button(self.bounds, away ? VIALS[vial_at(g_shown[V_LOOK])].name : @"Case", away ? fluid(g_shown[V_LOOK]) : nil, g_case_window.visible);
+}
+- (void)mouseDown:(NSEvent *)e { (void)e; toggle_case(); }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
+- (BOOL)accessibilityPerformPress { toggle_case(); return YES; }
 @end
 
 @interface HemotypeSlider : HemotypeControl
@@ -256,7 +518,7 @@ static NSString *clock_text(int minute) {
     if (self.key == V_SHADES) return i < 5 ? SHADES[i] : -1;
     if (self.key == V_DITHER) return i < 4 ? i : -1;
     if (self.key <= V_NIGHT_AT) return i < 48 ? i * 30 : -1;
-    return i < 4 ? i : -1;
+    return i < VIAL_COUNT ? i : -1;
 }
 - (NSString *)nameOf:(int)v {
     static NSString *const PATTERNS[] = {@"None", @"Dots", @"Woven", @"Engraved lines"};
@@ -266,7 +528,7 @@ static NSString *clock_text(int minute) {
         return v == 2 ? @"2, pure ink" : [NSString stringWithFormat:@"%d", v];
     }
     if (self.key == V_DITHER) return PATTERNS[v & 3];
-    return self.key <= V_NIGHT_AT ? clock_text(v) : LOOKS[v & 3];
+    return self.key <= V_NIGHT_AT ? clock_text(v) : VIALS[vial_at(v)].name;
 }
 - (NSString *)choice { return [self nameOf:self.shown]; }
 - (void)drawRect:(NSRect)dirty {
@@ -296,9 +558,11 @@ static NSString *clock_text(int minute) {
 - (BOOL)accessibilityPerformPress { [self openMenu]; return YES; }
 @end
 
-// "Keep this look" during the trial, and "Quit". `key` is the code to send.
+// "Keep this look" during the trial, "Quit", and the case's "Swap". `key` is the code to send, unless
+// there's something else to do.
 @interface HemotypeButton : HemotypeControl
 @property bool strong;
+@property(copy) void (^act)(void);
 @end
 @implementation HemotypeButton
 - (void)drawRect:(NSRect)dirty {
@@ -306,16 +570,30 @@ static NSString *clock_text(int minute) {
     lab_button(self.bounds, self.label, self.strong);
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) hemotype_push(self.key, 0);
+    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) [self press];
 }
 - (void)mouseDown:(NSEvent *)e { (void)e; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
-- (BOOL)accessibilityPerformPress { hemotype_push(self.key, 0); return YES; }
+- (void)press { if (self.act) self.act(); else hemotype_push(self.key, 0); }
+- (NSString *)accessibilityLabel { return self.label; }
+- (BOOL)accessibilityPerformPress { [self press]; return YES; }
+@end
+
+// The app's name, over the picture of the shelf.
+@interface HemotypeTitle : NSView
+@end
+@implementation HemotypeTitle
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    lab_text(@"Hemotype", lab_font(17, NSFontWeightSemibold), lab_ink(0.95), self.bounds, NSTextAlignmentLeft);
+}
 @end
 
 // MARK: the panel
 
 @interface HemotypePanelView : NSView
+@property(strong) HemotypeCaseButton *open;
 @property(strong) HemotypeButton *keep, *quit;
 @property CGFloat slidersTop, menusTop, hoursTop, rowsTop;
 @end
@@ -335,14 +613,21 @@ static NSString *clock_text(int minute) {
 - (void)build {
     const CGFloat high = LAB_END - LAB_TILE - 8;
     CGFloat in = WIDTH - 2 * EDGE, y = LAB_TILE;
-    [self addSubview:[[HemotypeScene alloc] initWithFrame:NSMakeRect(4, LAB_TOP, WIDTH - 8, LAB_END - LAB_TOP)]];
+    HemotypeScene *scene = [[HemotypeScene alloc] initWithFrame:NSMakeRect(5, LAB_TOP + 1, WIDTH - 10, LAB_END - LAB_TOP - 1)];
+    scene.row = ROW_SHELF;
+    [self addSubview:scene];
+    [self addSubview:[[HemotypeTitle alloc] initWithFrame:NSMakeRect(EDGE, LAB_TOP + 16, 110, 24)]];
+    self.open = [[HemotypeCaseButton alloc] initWithFrame:NSMakeRect(0, LAB_TOP + 16, 68, 24) key:0 label:@"Case"];
+    self.open.toolTip = @"All the vials there are";
+    [self addSubview:self.open];
     [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, LAB_TOP + 16, 46, 24) key:V_ON label:@"Hemotype"]];
 
     CGFloat tile = (in - 3 * 10) / 4;
     for (int i = 0; i < 4; i++) {
         HemotypeTile *t = [[HemotypeTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, high)
-                                                  key:V_LOOK label:LOOKS[i]];
-        t.look = i;
+                                                  key:V_LOOK label:@""];
+        t.place = i;
+        t.toolTip = @"Click to use this look. Drag to move the vial";
         [self addSubview:t];
     }
     y += high + 10;
@@ -427,6 +712,8 @@ static NSString *clock_text(int minute) {
 
 - (void)refresh {
     [self fit];
+    CGFloat wide = place_of(g_shown[V_LOOK]) < 0 ? 114 : 66;  // room for a name
+    self.open.frame = NSMakeRect(WIDTH - EDGE - 50 - wide, NSMinY(self.open.frame), wide, 24);
     self.keep.hidden = g_shown[V_TRIAL] == 0;
     self.keep.label = [NSString stringWithFormat:@"Keep this look (%d)", g_shown[V_TRIAL]];
     self.needsDisplay = YES;
@@ -436,43 +723,147 @@ static NSString *clock_text(int minute) {
 }
 @end
 
+// MARK: the case
+
+@interface HemotypeCaseView : NSView
+@property(strong) HemotypeButton *swap;
+@end
+@implementation HemotypeCaseView
+- (BOOL)isFlipped { return YES; }
+- (void)build {
+    for (int row = 0; row < 3; row++) {
+        HemotypeScene *s = [[HemotypeScene alloc] initWithFrame:NSMakeRect(14, CASE_TOP + row * CASE_ROW, CASE_WIDTH - 28, CASE_ROW)];
+        s.row = row;
+        [self addSubview:s];
+    }
+    for (int i = 0; i < VIAL_COUNT; i++) {
+        HemotypeTile *t = [[HemotypeTile alloc] initWithFrame:NSMakeRect(CASE_EDGE + (i & 3) * CASE_STEP + 5, CASE_TOP + (i >> 2) * CASE_ROW + 1, CASE_STEP - 10, CASE_ROW)
+                                                          key:V_LOOK label:@""];
+        t.place = -1;
+        t.look = SLOTS[i];
+        t.toolTip = VIALS[SLOTS[i]].lore;
+        [self addSubview:t];
+    }
+    self.swap = [[HemotypeButton alloc] initWithFrame:NSMakeRect(CASE_WIDTH - 24 - 150, CASE_LABEL + 78, 150, 30) key:0 label:@""];
+    self.swap.strong = true;
+    self.swap.act = ^{ shelve(g_shown[V_LOOK], g_place); };
+    [self addSubview:self.swap];
+}
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    NSBezierPath *card = lab_card(self.bounds.size, LAB_TOP);
+    lab_case(card);
+    lab_rim(card);
+    lab_text(@"Case", lab_font(17, NSFontWeightSemibold), lab_ink(0.95), NSMakeRect(24, LAB_TOP + 14, 100, 24), NSTextAlignmentLeft);
+    lab_text(@"Drag a vial onto your shelf", lab_font(12, NSFontWeightRegular), lab_ink(0.6), NSMakeRect(100, LAB_TOP + 14, CASE_WIDTH - 124, 24), NSTextAlignmentRight);
+
+    int look = vial_at(g_shown[V_LOOK]), cut = g_shown[V_BLUE + look];
+    CGFloat wide = CASE_WIDTH - 48;
+    lab_text(VIALS[look].name, lab_font(14, NSFontWeightSemibold), lab_ink(0.95), NSMakeRect(24, CASE_LABEL, wide, 20), NSTextAlignmentLeft);
+    NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
+    p.lineSpacing = 1;
+    [VIALS[look].lore drawWithRect:NSMakeRect(24, CASE_LABEL + 23, wide, 36) options:NSStringDrawingUsesLineFragmentOrigin
+        attributes:@{NSFontAttributeName: lab_font(12, NSFontWeightRegular), NSForegroundColorAttributeName: lab_ink(0.66), NSParagraphStyleAttributeName: p} context:nil];
+    CGFloat half = self.swap.hidden ? wide : 134;
+    lab_text([NSString stringWithFormat:@"Cuts %d%% of blue light", cut], lab_font(12, NSFontWeightRegular), lab_ink(0.95), NSMakeRect(24, CASE_LABEL + 76, half, 18), NSTextAlignmentLeft);
+    lab_meter(NSMakeRect(24, CASE_LABEL + 99, half, 4), cut / 100.0, fluid(look));
+}
+- (void)refresh {
+    self.swap.hidden = place_of(g_shown[V_LOOK]) >= 0;
+    self.swap.label = [NSString stringWithFormat:@"Swap with %@", VIALS[vial_at(g_shown[V_SHELF + g_place])].name];
+    self.needsDisplay = YES;
+    for (NSView *v in self.subviews) {
+        if ([v isKindOfClass:HemotypeScene.class]) [(HemotypeScene *)v follow]; else v.needsDisplay = YES;
+    }
+}
+@end
+
+NSView *hemotype_case_view(void) {
+    if (!g_case) {
+        HemotypeCaseView *v = [[HemotypeCaseView alloc] initWithFrame:NSMakeRect(0, 0, CASE_WIDTH, CASE_HEIGHT)];
+        v.wantsLayer = YES;
+        [v build];
+        g_case = v;
+    }
+    return g_case;
+}
+
+static void refresh_all(void) {
+    if (g_place < 0 || g_place > 3) g_place = 3;
+    int on = place_of(g_shown[V_LOOK]);
+    if (on >= 0) g_place = on;
+    [(HemotypePanelView *)g_content refresh];
+    [(HemotypeCaseView *)g_case refresh];
+}
+
 NSView *hemotype_panel_view(void) {
     if (!g_content) {
         HemotypePanelView *v = [[HemotypePanelView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, 100)];
+        v.wantsLayer = YES;
         [v build];
         g_content = v;
     }
     return g_content;
 }
 
+static void close_panel(void) {
+    let_go();
+    [g_case_window orderOut:nil];
+    [g_window orderOut:nil];
+}
+
 @interface HemotypeWindow : NSPanel
 @end
 @implementation HemotypeWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
-- (void)cancelOperation:(id)sender { (void)sender; [self orderOut:nil]; }
-- (void)keyDown:(NSEvent *)e { if (e.keyCode == 53) [self orderOut:nil]; else [super keyDown:e]; }
+- (void)cancelOperation:(id)sender { (void)sender; close_panel(); }
+- (void)keyDown:(NSEvent *)e { if (e.keyCode == 53) close_panel(); else [super keyDown:e]; }
 @end
+
+static NSPanel *make_window(NSView *view) {
+    NSPanel *w = [[HemotypeWindow alloc] initWithContentRect:view.frame
+                                                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    w.releasedWhenClosed = NO;
+    w.opaque = NO;
+    w.backgroundColor = NSColor.clearColor;
+    w.hasShadow = YES;
+    w.hidesOnDeactivate = NO;
+    w.level = PANEL_LEVEL;
+    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    w.contentView = view;
+    return w;
+}
+
+// The case slides out from behind the panel, on whichever side has room.
+static void toggle_case(void) {
+    if (g_case_window.visible) { [g_case_window orderOut:nil]; refresh_all(); return; }
+    NSView *view = hemotype_case_view();
+    if (!g_case_window) g_case_window = make_window(view);
+    NSRect panel = g_window.frame, room = (g_window.screen ?: NSScreen.mainScreen).visibleFrame;
+    bool left = NSMinX(panel) - CASE_WIDTH >= NSMinX(room);
+    CGFloat x = left ? NSMinX(panel) - CASE_WIDTH : MIN(NSMaxX(panel), NSMaxX(room) - CASE_WIDTH), y = NSMaxY(panel) - CASE_HEIGHT;
+    [g_case_window setFrame:NSMakeRect(x + (calm() ? 0 : left ? 40 : -40), y, CASE_WIDTH, CASE_HEIGHT) display:NO];
+    g_case_window.alphaValue = calm() ? 1 : 0;
+    [g_case_window orderWindow:NSWindowBelow relativeTo:g_window.windowNumber];
+    refresh_all();
+    if (calm()) return;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) {
+        c.duration = 0.24;
+        c.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [g_case_window.animator setFrame:NSMakeRect(x, y, CASE_WIDTH, CASE_HEIGHT) display:YES];
+        g_case_window.animator.alphaValue = 1;
+    } completionHandler:^{ [g_case_window invalidateShadow]; }];
+}
 
 @interface HemotypeMenu : NSObject
 @end
 @implementation HemotypeMenu
 - (void)clicked:(id)sender {
     (void)sender;
-    if (g_window.visible) { [g_window orderOut:nil]; return; }
+    if (g_window.visible) { close_panel(); return; }
     NSView *view = hemotype_panel_view();
-    if (!g_window) {
-        g_window = [[HemotypeWindow alloc] initWithContentRect:view.frame
-                                                 styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                                   backing:NSBackingStoreBuffered defer:NO];
-        g_window.releasedWhenClosed = NO;
-        g_window.opaque = NO;
-        g_window.backgroundColor = NSColor.clearColor;
-        g_window.hasShadow = YES;
-        g_window.hidesOnDeactivate = NO;
-        g_window.level = PANEL_LEVEL;
-        g_window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-        g_window.contentView = view;
-    }
+    if (!g_window) g_window = make_window(view);
     NSWindow *bar = g_item.button.window;
     NSRect b = bar.frame, room = (bar.screen ?: NSScreen.mainScreen).visibleFrame;
     CGFloat x = MIN(MAX(NSMidX(b) - WIDTH / 2.0, NSMinX(room) + 8), NSMaxX(room) - WIDTH - 8);
@@ -506,7 +897,7 @@ void hemotype_menu_open(void) {
     g_item.button.action = @selector(clicked:);
     [g_item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
     [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
-                                           handler:^(NSEvent *e) { (void)e; [g_window orderOut:nil]; }];
+                                           handler:^(NSEvent *e) { (void)e; close_panel(); }];
 }
 
 void hemotype_sync(const int32_t *values, size_t n) {
@@ -515,6 +906,6 @@ void hemotype_sync(const int32_t *values, size_t n) {
         bool icon = g_shown[V_ON] != values[V_ON];
         memcpy(g_shown, values, sizeof g_shown);
         if (icon) g_item.button.image = bar_icon();
-        if (g_window.visible) [(HemotypePanelView *)g_content refresh];
+        if (g_window.visible) refresh_all();
     }
 }

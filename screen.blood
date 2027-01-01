@@ -59,13 +59,14 @@ pub fn event_of(code: i32, value: i32) -> Event {
     let keys: Vec<Key> = [
         .On, .Look, .Grain, .Matte, .Warmth, .Drain, .Dim, .Shades, .Scheduled,
         .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook, .Dither, .Dot, .Strength,
+        .Shelf1, .Shelf2, .Shelf3, .Shelf4,
     ]
     match code {
         1 => .Toggle
         2 => .Keep
         3 => .Quit
         4 => .DisplaysChanged
-        5 => .Pick { mode: Mode.at(v) }
+        5 => .Pick { place: std.num.min(v, 3) }
         6 => .Shades
         _ => {
             let k = code.to_u64()

@@ -11,6 +11,14 @@ bin/hemotype help        # trying looks from the terminal
 Settings are saved in `~/Library/Application Support/Hemotype/settings.json`. The app was called Pulp and
 then Bloodleaf; until it has settings of its own, it starts from theirs.
 
+## Vials
+
+Every look is a vial. Four stand on the shelf, where the panel and the number shortcuts reach them, and
+the rest wait in the case. Click one to try it, and drag it to move it.
+
+To add one, put it at the end of `Mode` and its tint in `look.blood`, of `VIALS` in `native/vials.h`, of
+the liquids in `native/scene.m`, and in `SLOTS` in `native/panel.m`.
+
 ## Undoing things
 
 Everything Hemotype does ends with its process: quitting, crashing or restarting the Mac all bring the
@@ -31,6 +39,7 @@ normal screen back. It changes no system settings and never opens at login.
 | `native/host.m` | The click-through sheet, which does everything to the screen, and the shortcuts |
 | `native/panel.m` | The menu bar icon and its panel |
 | `native/lab.m` | Drawing the panel's controls |
+| `native/vials.h` | The name, story and motion of every vial |
 | `native/scene.m` | The panel's vials, ray traced with Metal |
 | `native/logo.m` | Drawing the menu bar icon |
 | `tools/make-icon.sh` | Draws the app icon from `native/scene.m` |
