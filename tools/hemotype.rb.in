@@ -7,6 +7,11 @@ cask "hemotype" do
   desc "Makes the screen look like e-ink, from the menu bar"
   homepage "https://github.com/stephenfillers/hemotype"
 
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
   depends_on arch: :arm64
   depends_on macos: :sequoia
 
