@@ -86,19 +86,20 @@ void lab_tape(NSRect r, NSString *name, CGFloat turn, bool bright, bool gone) {
     [t concat];
     NSRect tape = NSMakeRect(-w / 2, -tall / 2, w, tall);
 
-    // Glossy plastic, a little off the foam.
+    // Thin, flat plastic, pressed onto the foam.
     [NSGraphicsContext saveGraphicsState];
     NSShadow *s = [NSShadow new];
-    s.shadowBlurRadius = 3;
-    s.shadowOffset = NSMakeSize(0, -1.5);
-    s.shadowColor = [NSColor colorWithWhite:0 alpha:0.95];
+    s.shadowBlurRadius = 1.5;
+    s.shadowOffset = NSMakeSize(0, -0.75);
+    s.shadowColor = [NSColor colorWithWhite:0 alpha:0.8];
     [s set];
-    fill(tape, 0.8, rgb(0x0B0C0D));
+    fill(tape, 0.5, rgb(0x0F1011));
     [NSGraphicsContext restoreGraphicsState];
-    [[[NSGradient alloc] initWithColorsAndLocations:rgb(0x34373B), 0.0, rgb(0x1E2023), 0.34, rgb(0x0E0F11), 0.42, rgb(0x131517), 1.0, nil]
-        drawInBezierPath:round_rect(tape, 0.8) angle:90];
-    fill(NSMakeRect(NSMinX(tape), NSMinY(tape), w, 0.5), 0, lab_ink(0.34));
-    fill(NSMakeRect(NSMinX(tape), NSMaxY(tape) - 0.5, w, 0.5), 0, [NSColor colorWithWhite:0 alpha:0.8]);
+    NSBezierPath *cut = round_rect(NSInsetRect(tape, 0.25, 0.25), 0.25);
+    cut.lineWidth = 0.5;
+    [lab_ink(0.13) set];
+    [cut stroke];
+    fill(NSMakeRect(NSMinX(tape), NSMinY(tape), w, 0.5), 0, lab_ink(0.16));  // the light is above
 
     // The punch turns the plastic white, and leaves a pale haze around each letter. No two hit quite alike.
     CGFloat lit = gone ? 0.34 : bright ? 1 : 0.84, x = NSMinX(tape) + end;
@@ -297,4 +298,9 @@ void lab_base(NSRect r, CGFloat radius) {
     edge.lineWidth = 0.5;
     [lab_ink(0.22) set];
     [edge stroke];
+}
+
+void lab_slit(NSRect r) {
+    fill(NSMakeRect(NSMinX(r), NSMaxY(r), NSWidth(r), 0.75), 0, lab_ink(0.42));
+    fill(r, 0, rgb(0x030404));
 }

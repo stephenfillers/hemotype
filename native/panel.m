@@ -25,8 +25,8 @@ enum { LAB_TOP = 8, LAB_FLOOR = LAB_TOP + 230, LAB_END = LAB_FLOOR + 44, LAB_TIL
 // The case is a drawer that runs on rails under the panel. From the top: a rail, three rows of slots with
 // a name under each, the label of the look that is on, and the other rail. Its front plate is on the side
 // away from the panel, and TUCK of it stays underneath. It must be smaller than the panel, to hide there.
-enum { CASE_WIDTH = WIDTH - 8, RAIL = 12, FRONT = 16, TUCK = 14, CASE_TOP = RAIL + 9, CASE_ROW = 178, CASE_STEP = 84,
-       CASE_LABEL = CASE_TOP + 3 * CASE_ROW + 9, LABEL_HEIGHT = 104, CASE_HEIGHT = CASE_LABEL + LABEL_HEIGHT + 9 + RAIL };
+enum { CASE_WIDTH = WIDTH - 8, RAIL = 12, FRONT = 16, TUCK = 14, CASE_TOP = RAIL + 9, CASE_ROW = 172, CASE_ABOVE = 5, CASE_BELOW = 13, CASE_FOAM = CASE_ABOVE + 3 * CASE_ROW + CASE_BELOW, CASE_STEP = 84,
+       CASE_LABEL = CASE_TOP + CASE_FOAM + 9, LABEL_HEIGHT = 104, CASE_HEIGHT = CASE_LABEL + LABEL_HEIGHT + 9 + RAIL };
 enum { CASE_DROP = 24 };  // how far below the panel's top it is
 static const int SLOTS[VIAL_COUNT] = {0, 11, 6, 1, 2, 4, 3, 5, 10, 9, 8, 7};
 // Where the first tile starts, so that the four are centered.
@@ -218,7 +218,7 @@ static const double GRIP = 1.5;  // how high up a vial is held
         s.place = PLACE_CASE;
         s.pitch = 64;
         s.spread = CASE_STEP / 64.0;
-        s.floor = CASE_ROW - 34;
+        s.floor = CASE_ROW - 28 + (self.row ? 0 : CASE_ABOVE);
         s.down = 0;  // they lie in the foam
         s.top = self.row == 0 ? 9 : 0;
         s.bottom = self.row == 2 ? 9 : 0;
@@ -371,13 +371,13 @@ static const double SLANT[12][2] = {{-0.4, 0}, {0.5, 1}, {-2.6, -1}, {0.3, 0}, {
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
     if (!g_rendered && !self.empty && look != g_carried) lab_plain_vial(NSMakeRect(8, 12, w - 16, h - 44), fluid(look), is_lit(look));
     if (self.target) {
-        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(NSMakeRect(0, 0, w, h - (shelf ? 27 : 30)), 1, 1) xRadius:12 yRadius:12];
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(NSMakeRect(0, 0, w, h - (shelf ? 27 : 24)), 1, 1) xRadius:12 yRadius:12];
         ring.lineWidth = 1.5;
         [[fluid(g_carried) colorWithAlphaComponent:0.9] set];
         [ring stroke];
     }
     if (shelf) lab_name(NSMakeRect(0, h - 24, w, 22), VIALS[look].name, 11.5, picked, _near ? 1 : 0.66);
-    else lab_tape(NSMakeRect(SLANT[look % 12][1], h - 28, w, 19), VIALS[look].name, SLANT[look % 12][0], picked || _near, self.empty);
+    else lab_tape(NSMakeRect(SLANT[look % 12][1], h - 22, w, 19), VIALS[look].name, SLANT[look % 12][0], picked || _near, self.empty);
 }
 - (void)pick {
     if (self.empty) return;
@@ -625,7 +625,10 @@ static NSString *clock_text(int minute) {
 @implementation HemotypeEdge
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)p { (void)p; return nil; }
-- (void)drawRect:(NSRect)dirty { (void)dirty; lab_bevel(lab_card(self.bounds.size, LAB_TOP).bounds, 24); }
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    lab_bevel(lab_card(self.bounds.size, LAB_TOP).bounds, 24);
+}
 @end
 
 @interface HemotypePanelView : NSView
@@ -779,13 +782,14 @@ static NSString *clock_text(int minute) {
 - (BOOL)isFlipped { return YES; }
 - (void)build {
     for (int row = 0; row < 3; row++) {
-        HemotypeScene *s = [[HemotypeScene alloc] initWithFrame:NSMakeRect(18, CASE_TOP + row * CASE_ROW, CASE_WIDTH - 36, CASE_ROW)];
+        HemotypeScene *s = [[HemotypeScene alloc] initWithFrame:NSMakeRect(18, CASE_TOP + row * CASE_ROW + (row ? CASE_ABOVE : 0), CASE_WIDTH - 36,
+                                                                             CASE_ROW + (row == 0 ? CASE_ABOVE : row == 2 ? CASE_BELOW : 0))];
         s.row = row;
         [self addSubview:s];
     }
-    [self addSubview:[[HemotypeWell alloc] initWithFrame:NSMakeRect(18, CASE_TOP, CASE_WIDTH - 36, 3 * CASE_ROW)]];
+    [self addSubview:[[HemotypeWell alloc] initWithFrame:NSMakeRect(18, CASE_TOP, CASE_WIDTH - 36, CASE_FOAM)]];
     for (int i = 0; i < VIAL_COUNT; i++) {
-        HemotypeTile *t = [[HemotypeTile alloc] initWithFrame:NSMakeRect(CASE_EDGE + (i & 3) * CASE_STEP + 1, CASE_TOP + (i >> 2) * CASE_ROW + 1, CASE_STEP - 2, CASE_ROW)
+        HemotypeTile *t = [[HemotypeTile alloc] initWithFrame:NSMakeRect(CASE_EDGE + (i & 3) * CASE_STEP + 1, CASE_TOP + CASE_ABOVE + (i >> 2) * CASE_ROW + 1, CASE_STEP - 2, CASE_ROW)
                                                           key:V_LOOK label:@""];
         t.place = -1;
         t.look = SLOTS[i];
@@ -957,6 +961,11 @@ enum { OUT = CASE_WIDTH - TUCK, SHUT = 0, MIDDLE = 236, SHADE = 48 };
     [[NSBezierPath bezierPathWithRoundedRect:r xRadius:BASE_RADIUS yRadius:BASE_RADIUS] fill];
     [NSGraphicsContext restoreGraphicsState];
     lab_base(r, BASE_RADIUS);
+    [[NSBezierPath bezierPathWithRoundedRect:r xRadius:BASE_RADIUS yRadius:BASE_RADIUS] addClip];
+    // Slits in its side, at the top and bottom of where the case comes out.
+    for (int i = 0; i < 2; i++) {
+        lab_slit(NSMakeRect(g_case_left ? NSMinX(r) : NSMaxX(r) - 12, ROOM + CASE_DROP + (i ? CASE_HEIGHT : -2), 12, 2));
+    }
 }
 // Its shadow takes clicks too, and those are clicks away from the panel.
 - (void)mouseDown:(NSEvent *)e {

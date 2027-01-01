@@ -39,5 +39,7 @@ void lab_well(NSRect r, CGFloat radius);
 void lab_bevel(NSRect r, CGFloat radius);
 // The base that the drawer runs on and the panel is fixed over.
 void lab_base(NSRect r, CGFloat radius);
+// A slit cut across the side of something: dark, with light on its lower lip.
+void lab_slit(NSRect r);
 // A card behind a group of settings.
 void lab_group(CGFloat width, CGFloat top, CGFloat bottom);
