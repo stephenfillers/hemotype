@@ -241,6 +241,57 @@ void lab_base(NSRect r, CGFloat radius) {
     [edge stroke];
 }
 
+// A hairline that thins out toward its ends and bends a little. Its lower lip catches the light.
+static void hairline(NSPoint at, CGFloat turn, CGFloat length, CGFloat strength) {
+    [NSGraphicsContext saveGraphicsState];
+    NSAffineTransform *t = [NSAffineTransform transform];
+    [t translateXBy:at.x yBy:at.y];
+    [t rotateByDegrees:turn];
+    [t concat];
+    for (int lip = 0; lip < 2; lip++) {
+        CGFloat y = lip ? 0.5 : 0, bend = MIN(length * 0.03, 0.6), half = length / 2;
+        NSBezierPath *p = [NSBezierPath bezierPath];
+        [p moveToPoint:NSMakePoint(-half, y)];
+        [p curveToPoint:NSMakePoint(half, y) controlPoint1:NSMakePoint(-half * 0.3, y + bend - 0.35) controlPoint2:NSMakePoint(half * 0.4, y + bend - 0.35)];
+        [p curveToPoint:NSMakePoint(-half, y) controlPoint1:NSMakePoint(half * 0.4, y + bend + 0.35) controlPoint2:NSMakePoint(-half * 0.3, y + bend + 0.35)];
+        [lip ? lab_ink(strength) : [NSColor colorWithWhite:0 alpha:MIN(1, strength * 1.3)] set];
+        [p fill];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+void lab_scuff(NSPoint at, CGFloat turn, CGFloat length, int lines, CGFloat strength) {
+    uint32_t seed = (uint32_t)(at.x * 31 + at.y * 17) + 5;
+    for (int i = 0; i < lines; i++) {
+        CGFloat r[4];
+        for (int k = 0; k < 4; k++) { seed = seed * 1664525 + 1013904223; r[k] = (seed >> 20) / 4095.0; }
+        CGFloat part = i ? 0.25 + 0.5 * r[0] : 1;  // one long mark, and shorter ones beside it
+        hairline(NSMakePoint(at.x + (i ? (r[1] - 0.5) * length * 0.5 : 0), at.y + (i ? (r[2] - 0.5) * 2.2 * lines : 0)), turn + (i ? (r[3] - 0.5) * 9 : 0), length * part, strength * (i ? 0.45 + 0.4 * r[0] : 1));
+    }
+}
+
+void lab_rub(NSRect r, CGFloat radius, NSPoint at, CGFloat reach, CGFloat strength) {
+    // The bare strip is ragged: wider here and there, and gone at its ends.
+    uint32_t seed = (uint32_t)(at.x * 13 + at.y * 29) + 3;
+    for (int i = 0; i < 9; i++) {
+        seed = seed * 1664525 + 1013904223;
+        CGFloat off = ((i + 0.5) / 4.5 - 1) * reach, wide = 0.7 + 1.4 * (seed >> 24) / 255.0, spread = reach * (0.16 + 0.22 * (seed >> 16 & 255) / 255.0);
+        CGFloat fade = strength * (1 - fabs(off) / reach);
+        NSBezierPath *rim = round_rect(r, radius);
+        [rim appendBezierPath:round_rect(NSInsetRect(r, wide, wide), MAX(0, radius - wide))];
+        rim.windingRule = NSWindingRuleEvenOdd;
+        [NSGraphicsContext saveGraphicsState];
+        [rim addClip];
+        // Along the rim: to the side on a level edge, up and down on an upright one, and both around a corner.
+        bool level = at.x > NSMinX(r) + radius && at.x < NSMaxX(r) - radius, upright = at.y > NSMinY(r) + radius && at.y < NSMaxY(r) - radius;
+        CGFloat bend = (at.x < NSMidX(r)) == (at.y < NSMidY(r)) ? -1 : 1;
+        NSPoint spot = level ? NSMakePoint(at.x + off, at.y) : upright ? NSMakePoint(at.x, at.y + off) : NSMakePoint(at.x + off * 0.7, at.y + bend * off * 0.7);
+        NSGradient *g = [[NSGradient alloc] initWithStartingColor:[rgb(0xC9CDD1) colorWithAlphaComponent:fade] endingColor:[rgb(0xC9CDD1) colorWithAlphaComponent:0]];
+        [g drawFromCenter:spot radius:0 toCenter:spot radius:spread + 2 options:0];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+}
+
 void lab_slit(NSRect r) {
     fill(NSMakeRect(NSMinX(r), NSMaxY(r), NSWidth(r), 0.75), 0, lab_ink(0.42));
     fill(r, 0, rgb(0x030404));

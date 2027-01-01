@@ -205,6 +205,22 @@ static float3 mirror(float3 d, float3 n, int i, constant Scene &s) {
     return c * mix(0.55, 1.25, s.lit[i]) + glow_of(i, s) * s.lit[i] * 0.16;
 }
 
+// Wear on a cap and its metal: fine marks, in other places on every vial. 0 to 1.
+static float marks(float2 p, int kind) {
+    float most = 0;
+    for (int k = 0; k < 5; k++) {
+        float id = kind * 17.0 + k * 5.0 + 2.0;
+        bool cap = k < 3;
+        if (hash(id + 4.0) < 0.35) continue;
+        float2 at = float2(mix(-0.24, 0.24, hash(id)), cap ? mix(1.88, 2.0, hash(id + 1.0)) : mix(1.70, 1.81, hash(id + 1.0)));
+        float a = mix(-0.9, 0.9, hash(id + 2.0)), reach = mix(0.025, 0.075, hash(id + 3.0));
+        float2 q = turn(p - at, -a);
+        float t = saturate(1.0 - abs(q.x) / reach);
+        most = max(most, smoothstep(0.0055, 0.0015, abs(q.y)) * sqrt(t) * mix(0.5, 1.0, hash(id + 1.5)));
+    }
+    return most;
+}
+
 static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant Scene &s) {
     float2 q = float2(length(p.xz), p.y);
     float3 r = reflect(d, n), glow = spill(p + mid, n, s);
@@ -213,6 +229,7 @@ static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant 
         float a = atan2(n.x, max(n.z, 0.0) + 1e-3);
         float band = 0.16 + 0.62 * exp(-pow((a + 0.62) * 3.4, 2.0)) + 0.34 * exp(-pow((a - 0.25) * 4.2, 2.0)) + 0.40 * exp(-pow((a - 1.05) * 5.0, 2.0));
         band *= 1.0 + 0.05 * sin(p.y * 900.0);
+        band *= 1.0 - 0.45 * marks(p.xy, s.kind[i]);
         float3 c = float3(1.12, 1.13, 1.15) * band * mix(1.0, 0.55, smoothstep(0.3, 0.9, abs(n.y)));
         return c * mix(0.45, 1.0, smoothstep(1.655, 1.69, p.y)) + 0.6 * glow;
     }
@@ -220,6 +237,7 @@ static float3 fitting(float3 p, float3 d, float3 n, int i, float3 mid, constant 
     float wrap = 0.5 + 0.5 * dot(n, normalize(float3(-0.5, 0.75, 0.55)));
     float3 c = float3(0.20, 0.215, 0.235) * (0.25 + 1.0 * wrap * wrap) + studio(r) * (0.018 + 0.12 * fresnel) + 0.25 * glow;
     if (q.y > 2.0) c += 0.05 * smoothstep(0.006, 0.0, abs(q.x - 0.20)) + 0.035 * step(q.x, 0.20);
+    if (p.y > 1.84 && p.z > 0.0) c += 0.15 * marks(p.xy, s.kind[i]);
     return p.y < 1.8 ? c * 0.5 + glow_of(i, s) * s.lit[i] * 0.12 : c;
 }
 

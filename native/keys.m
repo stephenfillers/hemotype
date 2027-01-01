@@ -110,6 +110,43 @@ static float cut(float2 p, constant Key &k, texture2d<float> letters) {
     return letters.sample(s, float2(p.x / k.width + 0.5, 0.5 - p.y / k.height)).r;
 }
 
+// Wear: a hairline from `a` to `b`, thinner toward its ends, from 0 to 1.
+static float hairline(float2 p, float2 a, float2 b, float wide) {
+    float2 along = b - a;
+    float t = saturate(dot(p - a, along) / dot(along, along));
+    return smoothstep(wide, wide * 0.25, length(p - a - along * t)) * sqrt(max(4.0 * t * (1.0 - t), 0.0));
+}
+// The marks on each button, placed by hand in points from its middle: short scrapes that run one way, and small dings.
+static float ding(float2 p, float2 at, float size) { return smoothstep(size, size * 0.3, length((p - at) * float2(1.0, 1.5)) + 0.25 * noise(p * 3.0)); }
+static float scuffs(float2 p, float2 h, constant Key &k) {
+    float s = 0;
+    if (k.rocker) {
+        float2 a = float2(h.x - 10.0, -h.y + 7.0);
+        s = max(s, 0.75 * hairline(p, a, a + float2(6.5, 1.3), 0.30));
+        s = max(s, 0.45 * hairline(p, a + float2(1.5, -1.1), a + float2(5.5, -0.4), 0.24));
+        s = max(s, 0.80 * ding(p, float2(-h.x + 6.5, h.y - 6.0), 0.55));
+    } else if (k.pale) {
+        float2 a = float2(h.x - 21.0, -h.y + 6.6);
+        s = max(s, 0.70 * hairline(p, a, a + float2(10.0, 1.1), 0.28));
+        s = max(s, 0.40 * hairline(p, a + float2(3.0, 1.3), a + float2(8.0, 1.9), 0.24));
+        s = max(s, 0.80 * ding(p, float2(-h.x + 9.0, h.y - 6.4), 0.55));
+    } else {
+        float2 a = float2(h.x - 24.0, -h.y + 7.4);
+        s = max(s, 0.85 * hairline(p, a, a + float2(13.0, 1.6), 0.32));
+        s = max(s, 0.45 * hairline(p, a + float2(2.0, -1.2), a + float2(8.0, -0.4), 0.26));
+        s = max(s, 0.35 * hairline(p, a + float2(7.0, 2.2), a + float2(14.5, 3.0), 0.24));
+        s = max(s, 0.80 * ding(p, float2(-h.x + 8.5, h.y - 7.0), 0.60));
+        s = max(s, 0.55 * ding(p, float2(-h.x + 11.0, h.y - 6.0), 0.40));
+    }
+    return s;
+}
+// How far the finish has gone from an edge, from 0 to 1: most at two opposite corners, and ragged.
+static float rubbed(float2 p, float2 h) {
+    float2 q = p / h;
+    float corner = max(smoothstep(0.75, 1.9, q.x - q.y), 0.8 * smoothstep(1.1, 1.9, q.y - q.x));
+    return smoothstep(0.42, 0.62, 0.55 * corner + 0.55 * noise(p * 0.42 + 11.0) * (0.35 + corner));
+}
+
 // The light that leaves a surface at `p` toward the eye. `deep` is false for what is seen in a mirror.
 static float3 shade(float3 p, float3 d, float stuff, constant Key &k, texture2d<float> letters, bool deep, thread float3 &n, thread float &gloss) {
     n = facing(p, k);
@@ -126,6 +163,9 @@ static float3 shade(float3 p, float3 d, float stuff, constant Key &k, texture2d<
         float brush = (noise(float2(p.x * 0.30, p.y * 9.0)) - 0.5) * smoothstep(0.90, 0.99, n.z), edge = smoothstep(0.90, 0.70, max(abs(n.z), max(abs(n.x), abs(n.y))));
         n = normalize(n + float3(0, brush * 0.05, 0));
         tint = mix(float3(0.22, 0.228, 0.245), float3(0.85, 0.86, 0.88), edge) * (1.0 + 0.12 * brush);
+        // Bare metal shows where the finish is knocked off its rim.
+        float bare = rubbed(p.xy, key_size(k)) * smoothstep(0.985, 0.90, n.z);
+        tint = mix(tint, float3(0.92, 0.91, 0.89), 0.75 * bare);
         rough = 0.20;
     } else if (stuff == CAP) {
         bool face = n.z > 0.72;
@@ -140,14 +180,19 @@ static float3 shade(float3 p, float3 d, float stuff, constant Key &k, texture2d<
         float speck = noise(p.xy * 7.0) - 0.5;
         n = normalize(n + 0.016 * float3(speck, noise(p.yx * 7.0 + 9.0) - 0.5, 0));
         matte = 1.0;
+        float2 h = key_size(k);
+        float scuff = face ? scuffs(on, h, k) * (1.0 - ink) : 0.0, bare = rubbed(on, h) * edge;
         if (k.pale) {
             base = float3(0.66, 0.67, 0.68);
             base = mix(base, float3(0.025), smoothstep(0.25, 0.8, ink));
+            base *= 1.0 - 0.45 * scuff - 0.30 * bare;
             tint = float3(0.045); rough = 0.24;
         } else {
             base = float3(0.0070, 0.0076, 0.0088);
             base = mix(base, float3(0.70, 0.71, 0.72), smoothstep(0.25, 0.8, ink));
-            tint = mix(float3(0.058, 0.060, 0.064), float3(0.15), edge); rough = 0.15;
+            base += float3(0.105, 0.107, 0.110) * scuff + float3(0.10) * bare;
+            // Handling has polished it unevenly.
+            tint = mix(float3(0.058, 0.060, 0.064) * (0.80 + 0.45 * noise(on * 0.16 + 2.0)), float3(0.15), edge); rough = 0.15;
         }
         if (k.lamp.a > 0.0 && !k.pale) {  // lit letters, and their light on the face around them
             float part = k.rocker ? smoothstep(-1.0, 1.0, on.x) : 1.0;  // only the I lights up

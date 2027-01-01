@@ -38,5 +38,9 @@ void lab_bevel(NSRect r, CGFloat radius);
 void lab_base(NSRect r, CGFloat radius);
 // A slit cut across the side of something: dark, with light on its lower lip.
 void lab_slit(NSRect r);
+// Wear. Every mark is placed by hand, where hands and metal would meet: `lines` hairlines side by side, slanted `turn`
+// degrees, and paint rubbed off the rim of `r` down to bare metal, `reach` to each side of `at`.
+void lab_scuff(NSPoint at, CGFloat turn, CGFloat length, int lines, CGFloat strength);
+void lab_rub(NSRect r, CGFloat radius, NSPoint at, CGFloat reach, CGFloat strength);
 // A card behind a group of settings.
 void lab_group(CGFloat width, CGFloat top, CGFloat bottom);

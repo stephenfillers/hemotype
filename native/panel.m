@@ -702,7 +702,14 @@ static NSMenu *choices(void) {
 - (NSView *)hitTest:(NSPoint)p { (void)p; return nil; }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
-    lab_bevel(lab_card(self.bounds.size, LAB_TOP).bounds, 24);
+    NSRect r = lab_card(self.bounds.size, LAB_TOP).bounds;
+    lab_bevel(r, 24);
+    // Worn where it is picked up and set down: two corners, a side and a bit of the top.
+    lab_rub(r, 24, NSMakePoint(NSMaxX(r) - 7, NSMaxY(r) - 7), 22, 0.95);
+    lab_rub(r, 24, NSMakePoint(NSMinX(r) + 7, NSMinY(r) + 7), 15, 0.85);
+    lab_rub(r, 24, NSMakePoint(NSMaxX(r), NSMinY(r) + 262), 28, 0.80);
+    lab_rub(r, 24, NSMakePoint(NSMinX(r) + 138, NSMinY(r)), 18, 0.70);
+    lab_rub(r, 24, NSMakePoint(NSMinX(r) + 96, NSMaxY(r)), 24, 0.80);
 }
 @end
 
@@ -887,6 +894,15 @@ enum { PAD = 14, GROUP_GAP = 10, SLIDER_STEP = 36, MENU_STEP = 38 };
     for (int i = 0; i < 2; i++) lab_steel(NSMakeRect(0, (i ? CASE_HEIGHT - RAIL + 3 : 3), CASE_WIDTH, RAIL - 6), 1, 0.62, false);
     lab_drawer(NSMakeRect(0, RAIL, CASE_WIDTH, CASE_HEIGHT - 2 * RAIL), NSMakeRect(18, CASE_LABEL, CASE_WIDTH - 36, LABEL_HEIGHT));
     lab_steel(NSMakeRect(front, 0, FRONT, CASE_HEIGHT), 4, 0.66, true);
+    // The front plate is what gets pulled, so it has the most wear: bright at the grip, and knocked at its corners.
+    NSRect plate = NSMakeRect(front, 0, FRONT, CASE_HEIGHT);
+    CGFloat outer = g_case_left ? front : front + FRONT;
+    lab_rub(plate, 4, NSMakePoint(outer, CASE_HEIGHT * 0.47), 64, 0.70);
+    lab_rub(plate, 4, NSMakePoint(outer, 62), 18, 0.55);
+    lab_rub(plate, 4, NSMakePoint(outer, CASE_HEIGHT - 9), 12, 0.80);
+    lab_scuff(NSMakePoint(front + 8, CASE_HEIGHT * 0.45), 82, 40, 4, 0.30);
+    lab_scuff(NSMakePoint(front + 7, 150), 64, 13, 2, 0.34);
+    lab_scuff(NSMakePoint(front + 9, CASE_HEIGHT - 96), -71, 17, 3, 0.30);
     for (int i = 0; i < 2; i++) lab_recess(NSMakeRect(front + FRONT / 2.0 - 2, i ? CASE_HEIGHT - 16 : 12, 4, 4), 2);  // screws
 
     int look = vial_at(g_shown[V_LOOK]), cut = g_shown[V_BLUE + look];
@@ -990,6 +1006,9 @@ static NSPanel *make_window(NSView *view) {
     for (int i = 0; i < 2; i++) {
         CGFloat y = i ? CASE_HEIGHT - RAIL + 1 : 1;
         lab_steel(NSMakeRect(0, y, w, RAIL - 2), 2, 1, false);
+        // The drawer has worn a track along them.
+        lab_scuff(NSMakePoint(w * 0.52, y + 1.9), 0, w * 0.7, 1, 0.5);
+        lab_scuff(NSMakePoint(w * (i ? 0.30 : 0.66), y + 7.8), 0, w * 0.3, 1, 0.36);
         for (CGFloat x = 14; x < w - 20; x += 34) lab_recess(NSMakeRect(x, y + 3.5, 14, 3), 1.5);
     }
 }
