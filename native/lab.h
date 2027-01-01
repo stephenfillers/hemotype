@@ -23,6 +23,12 @@ void lab_case(NSBezierPath *card);
 void lab_case_button(NSRect r, NSString *label, NSColor *dot, bool open);
 // A bar from empty to `part` full.
 void lab_meter(NSRect r, CGFloat part, NSColor *color);
+// The case is a steel drawer. A bar of it, lit from above, or from the left if `upright`.
+void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright);
+// A hole or groove pressed into metal.
+void lab_recess(NSRect r, CGFloat radius);
+// The drawer's body, with the plate for the label at `plate`.
+void lab_drawer(NSRect r, NSRect plate);
 // The hairline around the panel, drawn last.
 void lab_rim(NSBezierPath *card);
 // A card behind a group of settings.

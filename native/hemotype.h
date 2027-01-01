@@ -18,7 +18,7 @@ enum {
 
 // The sheet goes above everything other apps show, even tooltips and dragged icons, and the panel above
 // the sheet, so the settings stay clear whatever the look.
-enum { SHEET_LEVEL = 501, PANEL_LEVEL };
+enum { SHEET_LEVEL = 501, DRAWER_LEVEL, PANEL_LEVEL };
 
 void hemotype_push(int32_t code, int32_t value);
 

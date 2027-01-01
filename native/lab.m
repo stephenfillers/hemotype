@@ -113,6 +113,41 @@ void lab_group(CGFloat width, CGFloat top, CGFloat bottom) {
     fill(NSMakeRect(14, top, width - 28, bottom - top), 16, lab_ink(0.055));
 }
 
+void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright) {
+    NSBezierPath *p = round_rect(r, radius);
+    NSColor *(^tone)(CGFloat) = ^(CGFloat v) { return [NSColor colorWithSRGBRed:v * bright green:v * bright * 1.015 blue:v * bright * 1.04 alpha:1]; };
+    NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:tone(0.78), 0.0, tone(0.52), 0.18, tone(0.36), 0.5, tone(0.47), 0.82, tone(0.22), 1.0, nil];
+    [g drawInBezierPath:p angle:upright ? 0 : 90];
+    [NSGraphicsContext saveGraphicsState];
+    [p addClip];
+    // Brushed along its length.
+    uint32_t seed = 7;
+    CGFloat across = upright ? NSWidth(r) : NSHeight(r);
+    for (CGFloat at = 0; at < across; at += 0.5) {
+        seed = seed * 1664525 + 1013904223;
+        [[NSColor colorWithWhite:seed >> 31 ? 1 : 0 alpha:0.05 * (seed >> 24 & 127) / 127.0] set];
+        NSRectFillUsingOperation(upright ? NSMakeRect(NSMinX(r) + at, NSMinY(r), 0.5, NSHeight(r)) : NSMakeRect(NSMinX(r), NSMinY(r) + at, NSWidth(r), 0.5), NSCompositingOperationSourceOver);
+    }
+    p.lineWidth = 1;
+    [[NSColor colorWithWhite:0 alpha:0.55] set];
+    [p stroke];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+void lab_recess(NSRect r, CGFloat radius) {
+    fill(NSOffsetRect(r, 0, 0.75), radius, lab_ink(0.28));  // its lower edge catches the light
+    fill(r, radius, rgb(0x07080A));
+}
+
+void lab_drawer(NSRect r, NSRect plate) {
+    NSGradient *g = [[NSGradient alloc] initWithStartingColor:rgb(0x24272B) endingColor:rgb(0x15171A)];
+    [g drawInRect:r angle:90];
+    [lab_ink(0.22) set];
+    NSRectFillUsingOperation(NSMakeRect(NSMinX(r), NSMinY(r), NSWidth(r), 0.75), NSCompositingOperationSourceOver);
+    lab_recess(plate, 9);
+    fill(NSInsetRect(plate, 0.75, 0.75), 8.5, rgb(0x0F1113));
+}
+
 void lab_rim(NSBezierPath *card) {
     [NSGraphicsContext saveGraphicsState];
     [card addClip];
