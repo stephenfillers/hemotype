@@ -1,0 +1,204 @@
+namespace pulp
+
+/// The looks Pulp can give the screen, lightest first: an e-ink page, lamplight, embers, and red
+/// with almost no blue or green. The order matches the tiles in `native/panel.m`.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Mode { Bone, Plasma, Rust, Blood }
+
+/// What each colour channel is scaled to, and how far black is raised towards it.
+@derive(Copy, Eq, Show)
+pub struct Tint { pub r: f32, pub g: f32, pub b: f32, pub lift: f32 }
+
+/// One display's colour table: what each input level comes out as.
+pub struct Table { pub display: u32, pub r: Vec<f32>, pub g: Vec<f32>, pub b: Vec<f32> }
+
+/// The most the picture may be dimmed, in percent. Keeps the screen readable.
+pub const MAX_DIM: u64 = 40
+/// The grain tile's width and height in pixels. Large, so the eye can't find the repeat.
+pub const TILE: u64 = 1024
+/// How opaque the grain is at full strength, out of 255.
+pub const MAX_GRAIN: u64 = 44
+/// The paper's own shade, from 0 (black) to 1 (white).
+priv const PAPER_SHADE: f32 = 0.66
+
+pub fn Mode.parse(s: str) -> Option<Mode> {
+    match s {
+        "bone" | "paper" => .Some(.Bone)
+        "plasma" | "amber" => .Some(.Plasma)
+        "rust" | "ember" => .Some(.Rust)
+        "blood" | "red" => .Some(.Blood)
+        _ => .None
+    }
+}
+
+pub fn Mode.index(m: Mode) -> u64 {
+    match m {
+        .Bone => 0
+        .Plasma => 1
+        .Rust => 2
+        .Blood => 3
+    }
+}
+
+/// The look at `i`, or the last one if there aren't that many.
+pub fn Mode.at(i: u64) -> Mode {
+    match i {
+        0 => .Bone
+        1 => .Plasma
+        2 => .Rust
+        _ => .Blood
+    }
+}
+
+priv fn mix(a: f32, b: f32, percent: u64) -> f32 {
+    let k: f32 = std.num.min(percent, 100).to_f32() / 100.0
+    a + (b - a) * k
+}
+
+/// The tint for these settings. Dimming never goes past `MAX_DIM`.
+pub fn tint(s: Settings) -> Tint {
+    let mode = s.mode
+    let dim = s.dim
+    let base: Tint = match mode {
+        .Bone => Tint { r: 0.89, g: 0.875, b: 0.82, lift: 0.11 }
+        .Plasma => Tint { r: 0.90, g: 0.66, b: 0.36, lift: 0.09 }
+        .Rust => Tint { r: 0.86, g: 0.40, b: 0.14, lift: 0.08 }
+        .Blood => Tint { r: 0.86, g: 0.13, b: 0.03, lift: 0.07 }
+    }
+    let kept = if dim > MAX_DIM { 100 - MAX_DIM } else { 100 - dim }
+    let k: f32 = kept.to_f32() / 100.0
+    // With no warmth, white is as bright as the strongest channel, so the look never gets darker.
+    let g = mix(base.r, base.g, s.warmth)
+    let b = mix(base.r, base.b, s.warmth)
+    let lift = base.lift * std.num.min(s.matte, 100).to_f32() / 50.0
+    Tint { r: base.r * k, g: g * k, b: b * k, lift }
+}
+
+/// Gathers a level from 0 to 1 towards the nearest of 16 shades, as an e-ink panel shows.
+///
+/// The steps are rounded, not cut, because macOS applies this after the speckle is drawn and a
+/// hard edge would turn faint specks into harsh ones. The lightest and darkest steps are gentler
+/// still: pages and dark windows sit there.
+pub fn stepped(level: f32) -> f32 {
+    let x = std.num.clamp(level, 0.0, 1.0) * 15.0
+    let pull: f32 = if x < 1.0 || x > 14.0 { 0.35 } else { 0.92 }
+    let turn: f32 = 6.2831853
+    (x - pull * (x * turn).sin() / turn) / 15.0
+}
+
+priv fn scale(xs: Vec<f32>, gain: f32, lift: f32, shades: bool) -> Vec<f32> {
+    let n = xs.len()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let v = xs[i]
+        if shades && n > 1 {
+            // Step the input level, then read the display's own curve there.
+            let at = stepped(i.to_f32() / (n - 1).to_f32()) * (n - 1).to_f32()
+            let low = std.num.min(at.to_u64(), n - 2)
+            let part = at - low.to_f32()
+            v = xs[low] * (1.0 - part) + xs[low + 1] * part
+        }
+        out.push(gain * (lift + (1.0 - lift) * v))
+    }
+    out
+}
+
+/// `base` with `t` applied on top, so the display's own calibration is kept.
+pub fn tinted(base: Table, t: Tint, shades: bool) -> Table {
+    Table {
+        display: base.display
+        r: scale(base.r, t.r, t.lift, shades)
+        g: scale(base.g, t.g, t.lift, shades)
+        b: scale(base.b, t.b, t.lift, shades)
+    }
+}
+
+/// Adds smooth noise with features about `cell` pixels wide. Wraps at the edges.
+priv fn add_noise(mut h: Vec<f32>, side: u64, cell: u64, weight: f32, mut rng: std.rand.Rng) {
+    let n = side / cell
+    let knots: Vec<f32> = Vec.with_capacity(n * n)
+    for _ in 0..n * n { knots.push(rng.range_f32(-1.0, 1.0)) }
+    let size: f32 = cell.to_f32()
+    for y in 0..side {
+        let row = (y / cell) * n
+        let below = ((y / cell + 1) % n) * n
+        let fy: f32 = (y % cell).to_f32() / size
+        let v = fy * fy * (3.0 - 2.0 * fy)
+        for x in 0..side {
+            let left = x / cell
+            let right = (left + 1) % n
+            let fx: f32 = (x % cell).to_f32() / size
+            let u = fx * fx * (3.0 - 2.0 * fx)
+            let top = knots[row + left] * (1.0 - u) + knots[row + right] * u
+            let bottom = knots[below + left] * (1.0 - u) + knots[below + right] * u
+            h[y * side + x] += weight * (top * (1.0 - v) + bottom * v)
+        }
+    }
+}
+
+/// Blurs by about a pixel each way. Wraps at the edges.
+priv fn soften(h: Vec<f32>, side: u64) -> Vec<f32> {
+    let across: Vec<f32> = Vec.with_capacity(side * side)
+    for y in 0..side {
+        let row = y * side
+        for x in 0..side {
+            across.push(0.25 * h[row + (x + side - 1) % side] + 0.5 * h[row + x] + 0.25 * h[row + (x + 1) % side])
+        }
+    }
+    let out: Vec<f32> = Vec.with_capacity(side * side)
+    for y in 0..side {
+        let above = ((y + side - 1) % side) * side
+        let below = ((y + 1) % side) * side
+        for x in 0..side {
+            out.push(0.25 * across[above + x] + 0.5 * across[y * side + x] + 0.25 * across[below + x])
+        }
+    }
+    out
+}
+
+priv fn even_out(mut h: Vec<f32>) {
+    let n: f32 = h.len().to_f32()
+    let sum: f32 = 0.0
+    for i in 0..h.len() { sum += h[i] }
+    let mean = sum / n
+    let squares: f32 = 0.0
+    for i in 0..h.len() {
+        h[i] -= mean
+        squares += h[i] * h[i]
+    }
+    let spread = (squares / n + 0.000001).sqrt()
+    for i in 0..h.len() { h[i] = h[i] / spread }
+}
+
+/// A repeating square of e-ink speckle: premultiplied RGBA at full strength.
+///
+/// Every pixel has the same opacity and only its shade varies, so the texture shows equally on
+/// white pages and dark windows. It's flat: fine, even speckle like ink capsules, with no light
+/// direction. Taking the broad blur away from the fine one stops specks gathering into blotches.
+pub fn grain_tile(side: u64) -> Vec<u8> {
+    let rng = std.rand.seeded(1854)
+    let raw: Vec<f32> = Vec.with_capacity(side * side)
+    for _ in 0..side * side { raw.push(rng.range_f32(-1.0, 1.0)) }
+    let fine = soften(raw, side)
+    let broad = soften(soften(soften(soften(fine, side), side), side), side)
+    for i in 0..fine.len() { fine[i] -= broad[i] }
+    even_out(mut fine)
+    let cloud: Vec<f32> = Vec.filled(side * side, 0.0)
+    add_noise(mut cloud, side, 32, 1.0, mut rng)
+    even_out(mut cloud)
+
+    let alpha = MAX_GRAIN.to_f32()
+    let a = alpha.to_u8()
+    let out: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for i in 0..side * side {
+        let shade = PAPER_SHADE + 0.15 * fine[i] + 0.012 * cloud[i]
+        let held = std.num.clamp(shade, 0.0, 1.0)
+        // Rounding up or down at random hides the steps between so few levels.
+        let c = std.num.min(held * alpha + rng.unit_f32(), alpha).to_u8()
+        out.push(c)
+        out.push(c)
+        out.push(c)
+        out.push(a)
+    }
+    out
+}

@@ -1,0 +1,20 @@
+// Shared by the native files. Blood makes every decision; these only show state and report input.
+#pragma once
+#import <AppKit/AppKit.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+// Codes returned by pulp_poll. `event_of` in screen.blood reads them.
+enum { EV_NONE, EV_TOGGLE, EV_KEEP, EV_QUIT, EV_DISPLAYS, EV_PICK, EV_SHADES, EV_SET = 100 };
+
+// What the panel shows, in the order of `Key` in settings.blood. EV_SET + one of these sets it.
+enum {
+    V_ON, V_LOOK, V_GRAIN, V_MATTE, V_WARMTH, V_DRAIN, V_DIM, V_SHADES, V_SCHEDULED,
+    V_DAY_AT, V_EVENING_AT, V_NIGHT_AT, V_DAY_LOOK, V_EVENING_LOOK, V_NIGHT_LOOK,
+    V_TRIAL, V_COUNT
+};
+
+void pulp_push(int32_t code, int32_t value);
+
+void pulp_menu_open(void);
+NSView *pulp_panel_view(void);

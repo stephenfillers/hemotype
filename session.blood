@@ -1,0 +1,71 @@
+namespace pulp
+
+/// Something that happened while Pulp was waiting.
+@derive(Copy, Eq, Show)
+pub enum Event { Tick, Toggle, Keep, Quit, DisplaysChanged, Shades, Pick { mode: Mode }, Set { key: Key, value: u64 } }
+
+/// What the app should do next, beyond matching the screen to the settings.
+@derive(Copy, Eq, Show)
+pub enum Step { Go, Reload, Stop, TimedOut }
+
+/// How long an unconfirmed look may stay up.
+pub const TRIAL_NS: u64 = 30000000000
+
+/// A run of the app. `kept` is whether the user has confirmed they can see the screen.
+@derive(Copy, Eq, Show)
+pub struct Session { pub set: Settings, pub kept: bool, pub deadline: u64, pub slot: Option<Slot> }
+
+pub fn Session.start(set: Settings, kept: bool, now: u64) -> Session {
+    Session { set, kept, deadline: now + TRIAL_NS, slot: .None }
+}
+
+pub fn Session.on_trial(s: Session) -> bool { s.set.on && !s.kept }
+
+/// Whole seconds left in the trial, rounded up; `0` when there isn't one.
+pub fn Session.trial_left(s: Session, now: u64) -> u64 {
+    if !s.on_trial() || now >= s.deadline { return 0 }
+    (s.deadline - now + 999999999) / 1000000000
+}
+
+/// Moves the session on by one event. Nothing but `Keep` or turning the screen off gets past the
+/// trial's deadline. `minute` is the local time of day.
+pub fn Session.step(mut s: Session, e: Event, now: u64, minute: u64) -> Step {
+    if e == Event.Quit { return .Stop }
+    if s.on_trial() && now >= s.deadline {
+        s.set.on = false
+        return .TimedOut
+    }
+    let was_on = s.set.on
+    let was_scheduled = s.set.scheduled
+    let out: Step = .Go
+    match e {
+        .Keep => if s.set.on {
+            s.kept = true
+            s.set.trusted = true
+        }
+        .Toggle => s.set.on = !s.set.on
+        .Shades => s.set.shades = !s.set.shades
+        .Pick { mode } => {
+            s.set.mode = mode
+            s.set.on = true
+        }
+        .Set { key, value } => {
+            s.set.set(key, value)
+            if key == Key.Look { s.set.on = true }
+        }
+        .DisplaysChanged => out = .Reload
+        .Tick | .Quit => {}
+    }
+    if s.set.on && !was_on { s.deadline = now + TRIAL_NS }
+    // The schedule only acts when a new slot begins, so a look picked by hand lasts until then.
+    if s.set.scheduled {
+        let current = s.set.slot_at(minute)
+        if !was_scheduled || s.slot != Option<Slot>.Some(current) {
+            if s.slot is .Some(_) || !was_scheduled || e == Event.Tick { s.set.mode = current.mode }
+            s.slot = .Some(current)
+        }
+    } else {
+        s.slot = .None
+    }
+    out
+}

@@ -1,0 +1,104 @@
+namespace pulp
+
+/// Everything Pulp can do to the screen. Tests swap in `Screen.Fake`.
+pub service Screen {
+    /// Opens the app connection and shortcuts. `false` if a shortcut couldn't be registered.
+    fn open() -> bool
+    /// Ends the process if it's still alive after this many seconds; `0` cancels.
+    fn deadman(seconds: u32)
+    /// Every active display's current colour table.
+    fn capture() -> Vec<Table>
+    fn paint(t: Table) -> bool
+    /// Puts every display back to its own colour profile.
+    fn restore_color()
+    /// How wide to make the grain tile, in pixels.
+    fn tile_side() -> u64
+    /// Hands over the grain texture once, before the first `cover`.
+    fn load_grain(tile: [u8], side: u64) -> bool
+    /// Covers every display with a click-through sheet that drains `drain` percent of the color
+    /// under it and shows the grain at `grain` percent. Calling again adjusts the same sheet.
+    fn cover(drain: u64, grain: u64) -> bool
+    fn uncover()
+    /// Shows these numbers (see `Settings.numbers`) on the panel and the menu bar icon.
+    fn sync(numbers: Vec<i32>)
+    /// Waits up to `ms` for something to happen.
+    fn poll(ms: u32) -> Event
+}
+
+priv extern service Host {
+    fn open() -> bool = "pulp_open"
+    fn deadman(seconds: u32) = "pulp_deadman"
+    fn load_grain(tile: [u8], side: u32) -> bool = "pulp_load_grain"
+    fn cover(drain: u32, grain: u32) -> bool = "pulp_cover"
+    fn sync(numbers: [i32]) = "pulp_sync"
+    fn value() -> i32 = "pulp_value"
+    fn uncover() = "pulp_uncover"
+    fn poll(ms: u32) -> i32 = "pulp_poll"
+}
+
+priv extern service Cg {
+    fn displays(cap: u32, @ptr mut ids: [u32], mut n: u32) -> i32 = "CGGetActiveDisplayList"
+    fn capacity(d: u32) -> u32 = "CGDisplayGammaTableCapacity"
+    fn table(d: u32, cap: u32, @ptr mut r: [f32], @ptr mut g: [f32], @ptr mut b: [f32], mut n: u32) -> i32 = "CGGetDisplayTransferByTable"
+    fn set_table(d: u32, n: u32, @ptr r: [f32], @ptr g: [f32], @ptr b: [f32]) -> i32 = "CGSetDisplayTransferByTable"
+    fn restore() = "CGDisplayRestoreColorSyncSettings"
+}
+
+priv fn read_tables() -> Vec<Table> needs { Cg } {
+    let ids: Vec<u32> = Vec.filled(16, 0)
+    let found: u32 = 0
+    let out: Vec<Table> = []
+    if Cg.displays(16, mut ids, mut found) != 0 { return out }
+    for i in 0..found.to_u64() {
+        let d = ids[i]
+        let cap = Cg.capacity(d)
+        if cap == 0 { continue }
+        let r: Vec<f32> = Vec.filled(cap.to_u64(), 0.0)
+        let g: Vec<f32> = Vec.filled(cap.to_u64(), 0.0)
+        let b: Vec<f32> = Vec.filled(cap.to_u64(), 0.0)
+        let n: u32 = 0
+        if Cg.table(d, cap, mut r, mut g, mut b, mut n) != 0 || n == 0 { continue }
+        let len = n.to_u64()
+        out.push(Table { display: d, r: r.slice(0, len), g: g.slice(0, len), b: b.slice(0, len) })
+    }
+    out
+}
+
+pub layer Screen.Live: Screen needs { Host, Cg } {
+    fn open() -> bool { Host.open() }
+    fn deadman(seconds: u32) { Host.deadman(seconds) }
+    fn capture() -> Vec<Table> { read_tables() }
+    fn paint(t: Table) -> bool { Cg.set_table(t.display, t.r.len().to_u32(), t.r, t.g, t.b) == 0 }
+    fn restore_color() { Cg.restore() }
+    fn tile_side() -> u64 { TILE }
+    fn load_grain(tile: [u8], side: u64) -> bool { Host.load_grain(tile, side.to_u32()) }
+    fn cover(drain: u64, grain: u64) -> bool { Host.cover(drain.to_u32(), grain.to_u32()) }
+    fn sync(numbers: Vec<i32>) { Host.sync(numbers) }
+    fn uncover() { Host.uncover() }
+    fn poll(ms: u32) -> Event {
+        let code = Host.poll(ms)
+        event_of(code, Host.value())
+    }
+}
+
+/// Reads a code from `native/pulp.h`. Anything unknown or negative is a `Tick`.
+pub fn event_of(code: i32, value: i32) -> Event {
+    if code < 0 || value < 0 { return .Tick }
+    let v = value.to_u64()
+    let keys: Vec<Key> = [
+        .On, .Look, .Grain, .Matte, .Warmth, .Drain, .Dim, .Shades, .Scheduled,
+        .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook,
+    ]
+    match code {
+        1 => .Toggle
+        2 => .Keep
+        3 => .Quit
+        4 => .DisplaysChanged
+        5 => .Pick { mode: Mode.at(v) }
+        6 => .Shades
+        _ => {
+            let k = code.to_u64()
+            if k >= 100 && k - 100 < keys.len() { .Set { key: keys[k - 100], value: v } } else { .Tick }
+        }
+    }
+}

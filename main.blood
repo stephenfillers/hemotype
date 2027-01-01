@@ -1,0 +1,102 @@
+namespace pulp
+
+priv const HELP: str = """
+Pulp: an e-ink screen for your Mac, in the menu bar
+
+  pulp              open Pulp in the menu bar with your saved settings
+  pulp on [LOOK] [--dim 0-40] [--grain 0-100] [--no-shades] [--no-gray]
+                    try a look without saving it. LOOK: bone, plasma, rust, blood
+  pulp reset        stop Pulp and restore the screen, even if it's stuck
+  pulp status       show the current state, changing nothing
+  pulp preview      show each look's numbers, changing nothing
+
+Shortcuts (Control-Option-Command plus):
+  Return  keep a new look. Until you have once, it turns off after 30 seconds
+  P       true color and back
+  1 2 3 4 Bone, Plasma, Rust, Blood
+  S       16 shades on and off
+  .       quit and restore
+
+"""
+
+/// Reads the words after `pulp on`. `.Err` says what was wrong.
+pub fn parse_on(args: [str]) -> Result<Settings, str> {
+    let o = Settings { on: true }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        match a {
+            "--no-gray" => o.drain = 0
+            "--no-shades" => o.shades = false
+            "--dim" | "--grain" => {
+                let most = if a == "--dim" { MAX_DIM } else { 100 }
+                i += 1
+                if i >= args.len() { return .Err("$a needs a number from 0 to $most") }
+                let n = std.num.parse_u64(args[i]) ?? 999
+                if n > most { return .Err("$a must be from 0 to $most") }
+                if a == "--dim" { o.dim = n } else { o.grain = n }
+            }
+            _ => match Mode.parse(a) {
+                .Some(m) => o.mode = m
+                .None => return .Err("unknown option: $a")
+            }
+        }
+        i += 1
+    }
+    .Ok(o)
+}
+
+priv fn status() needs { Screen, std.sys.Stdio } {
+    let ts = Screen.capture()
+    for i in 0..ts.len() {
+        let last = ts[i].r.len() - 1
+        std.sys.Stdio.eprintln("display ${ts[i].display}: white r=${ts[i].r[last]} g=${ts[i].g[last]} b=${ts[i].b[last]}")
+    }
+}
+
+priv fn preview() needs { std.sys.Stdio } {
+    let modes: Vec<Mode> = [.Bone, .Plasma, .Rust, .Blood]
+    for m in modes {
+        let t = tint(Settings { mode: m })
+        std.sys.Stdio.eprintln("$m: white r=${t.r} g=${t.g} b=${t.b}, black raised ${t.lift}")
+    }
+}
+
+priv fn finish(r: Outcome) -> u8 needs { std.sys.Stdio } {
+    match r {
+        .Stopped => { std.sys.Stdio.eprintln("pulp: stopped, screen restored"); 0 }
+        .TimedOut => { std.sys.Stdio.eprintln("pulp: not confirmed within 30 seconds, screen restored"); 0 }
+        .AlreadyRunning => { std.sys.Stdio.eprintln("pulp: already running"); 1 }
+        .Failed => 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Host, Cg, Screen.Live } {
+        let args = std.os.args()
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.is_empty() {
+            std.sys.Stdio.eprintln("pulp: HOME isn't set")
+            return 1
+        }
+        let dir = std.path.join(home, "Library/Application Support/Pulp")
+        let verb = if args.is_empty() { "app" } else { args[0].clone() }
+        try {
+            match verb {
+                "on" => match parse_on(args[1..args.len()]) {
+                    .Ok(o) => {
+                        std.sys.Stdio.eprintln("pulp: press Control-Option-Command-Return within 30 seconds to keep this")
+                        finish(run(o, true, dir)?)
+                    }
+                    .Err(e) => { std.sys.Stdio.eprintln("pulp: $e"); 2 }
+                }
+                "app" => finish(run(load_settings(dir), false, dir)?)
+                "reset" => if reset(dir)? { std.sys.Stdio.eprintln("pulp: screen restored"); 0 } else { 1 }
+                "status" => { status(); 0 }
+                "preview" => { preview(); 0 }
+                "help" | "--help" | "-h" => { std.sys.Stdio.eprintln(HELP); 0 }
+                _ => { std.sys.Stdio.eprintln("pulp: unknown command: $verb. Try pulp help"); 2 }
+            }
+        } catch { std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("pulp: file problem at $path"); 1 } }
+    }
+}

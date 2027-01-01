@@ -1,0 +1,109 @@
+namespace pulp
+
+/// A time of day, in minutes after midnight, and the look that starts then.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Slot { pub minute: u64, pub mode: Mode }
+
+/// Everything the panel can change. Saved between launches. Amounts are percentages.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Settings {
+    pub on: bool = false
+    pub mode: Mode = Mode.Bone
+    pub grain: u64 = 50
+    pub matte: u64 = 50
+    pub warmth: u64 = 100
+    pub drain: u64 = 100
+    pub dim: u64 = 0
+    pub shades: bool = true
+    pub scheduled: bool = false
+    pub day: Slot = Slot { minute: 420, mode: Mode.Bone }
+    pub evening: Slot = Slot { minute: 1080, mode: Mode.Plasma }
+    pub night: Slot = Slot { minute: 1320, mode: Mode.Rust }
+    /// Set once a look has been confirmed, after which the 30-second trial is skipped.
+    pub trusted: bool = false
+}
+
+/// One thing on the panel. The order matches `V_*` in `native/pulp.h`.
+@derive(Copy, Eq, Show)
+pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook }
+
+pub const DAY_MINUTES: u64 = 1440
+
+/// The same settings with every amount inside its limits, for values read from a file.
+pub fn Settings.safe(s: Settings) -> Settings {
+    let c = s
+    c.grain = std.num.min(s.grain, 100)
+    c.matte = std.num.min(s.matte, 100)
+    c.warmth = std.num.min(s.warmth, 100)
+    c.drain = std.num.min(s.drain, 100)
+    c.dim = std.num.min(s.dim, MAX_DIM)
+    c.day.minute = s.day.minute % DAY_MINUTES
+    c.evening.minute = s.evening.minute % DAY_MINUTES
+    c.night.minute = s.night.minute % DAY_MINUTES
+    c
+}
+
+/// Changes one setting. Out-of-range amounts are brought back into range.
+pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
+    match k {
+        .On => s.on = v != 0
+        .Look => s.mode = Mode.at(v)
+        .Grain => s.grain = v
+        .Matte => s.matte = v
+        .Warmth => s.warmth = v
+        .Drain => s.drain = v
+        .Dim => s.dim = v
+        .Shades => s.shades = v != 0
+        .Scheduled => s.scheduled = v != 0
+        .DayAt => s.day.minute = v
+        .EveningAt => s.evening.minute = v
+        .NightAt => s.night.minute = v
+        .DayLook => s.day.mode = Mode.at(v)
+        .EveningLook => s.evening.mode = Mode.at(v)
+        .NightLook => s.night.mode = Mode.at(v)
+    }
+    s = s.safe()
+}
+
+/// The slot in force at `minute`: the latest one that has started, or last night's.
+pub fn Settings.slot_at(s: Settings, minute: u64) -> Slot {
+    let slots: Vec<Slot> = [s.day, s.evening, s.night]
+    let best: Option<Slot> = .None
+    let latest = s.day
+    for x in slots {
+        if x.minute > latest.minute { latest = x }
+        if x.minute <= minute {
+            match best {
+                .Some(b) => if x.minute >= b.minute { best = .Some(x) }
+                .None => best = .Some(x)
+            }
+        }
+    }
+    best ?? latest
+}
+
+/// The numbers the panel shows, in `Key` order, then the trial's seconds left.
+pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
+    let on: u64 = if s.on { 1 } else { 0 }
+    let shades: u64 = if s.shades { 1 } else { 0 }
+    let scheduled: u64 = if s.scheduled { 1 } else { 0 }
+    let all: Vec<u64> = [
+        on, s.mode.index(), s.grain, s.matte, s.warmth, s.drain, s.dim, shades, scheduled,
+        s.day.minute, s.evening.minute, s.night.minute,
+        s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), trial,
+    ]
+    [x.to_i32() for x in all]
+}
+
+priv fn settings_path(dir: str) -> str { std.path.join(dir, "settings.json") }
+
+/// The saved settings, or the defaults if there are none or the file can't be read.
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(settings_path(dir)) ?? ""
+    let s: Option<Settings> = try std.json.decode<Settings>(text)
+    (s ?? Settings {}).safe()
+}
+
+pub fn save_settings(dir: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(settings_path(dir), std.json.encode(s))?
+}

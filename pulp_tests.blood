@@ -1,0 +1,338 @@
+namespace pulp
+
+struct FakeState {
+    script: Vec<Event>
+    at: u64
+    tinted: bool
+    paints: u64
+    covers: u64
+    covered: bool
+    drain: u64
+    grain: u64
+    deadman: u32
+    deadman_set: u64
+    paint_ok: bool
+    open_ok: bool
+    cover_ok: bool
+    stop_at: u64
+    polls: u64
+    numbers: Vec<i32>
+}
+
+service FakeControl {
+    fn look() -> FakeState
+}
+
+fn fake(move script: Vec<Event>) -> FakeState {
+    FakeState {
+        script, at: 0, tinted: false, paints: 0, covers: 0, covered: false, drain: 0, grain: 0
+        deadman: 0, deadman_set: 0, paint_ok: true, open_ok: true, cover_ok: true, stop_at: 0, polls: 0, numbers: []
+    }
+}
+
+fn flat() -> Table {
+    let ramp: Vec<f32> = [0.0, 0.5, 1.0]
+    Table { display: 1, r: ramp.clone(), g: ramp.clone(), b: ramp.clone() }
+}
+
+fn cell(init: FakeState) -> std.sync.Shared<std.sync.Mutex<FakeState>> {
+    std.sync.Shared.new_mutex<FakeState>(init.clone())
+}
+
+/// A screen in memory. After its script runs out it only ticks, so a trial ends by timing out.
+layer Screen.Fake(move init: FakeState): Screen, FakeControl needs { std.sys.Fs } {
+    let state: std.sync.Shared<std.sync.Mutex<FakeState>> = cell(init)
+    fn open() -> bool { state.with_mutex { mut s => s.open_ok } }
+    fn deadman(seconds: u32) {
+        state.with_mutex { mut s =>
+            s.deadman = seconds
+            s.deadman_set += 1
+        }
+    }
+    fn capture() -> Vec<Table> { [flat()] }
+    fn paint(_t: Table) -> bool {
+        state.with_mutex { mut s =>
+            s.paints += 1
+            s.tinted = true
+            s.paint_ok
+        }
+    }
+    fn restore_color() { state.with_mutex { mut s => s.tinted = false } }
+    fn tile_side() -> u64 { 32 }
+    fn load_grain(tile: [u8], side: u64) -> bool { tile.len() == side * side * 4 }
+    fn cover(drain: u64, grain: u64) -> bool {
+        state.with_mutex { mut s =>
+            s.covers += 1
+            s.covered = true
+            s.drain = drain
+            s.grain = grain
+            s.cover_ok
+        }
+    }
+    fn uncover() { state.with_mutex { mut s => s.covered = false } }
+    fn sync(numbers: Vec<i32>) { state.with_mutex { mut s => s.numbers = numbers.clone() } }
+    fn poll(_ms: u32) -> Event {
+        let stop = state.with_mutex { mut s =>
+            s.polls += 1
+            s.polls == s.stop_at
+        }
+        if stop { std.sys.write_text("/p/stop", "stop") ?? () }
+        state.with_mutex { mut s =>
+            if s.at < s.script.len() {
+                s.at += 1
+                s.script[s.at - 1]
+            } else { Event.Tick }
+        }
+    }
+    fn look() -> FakeState { state.with_mutex { mut s => s.clone() } }
+}
+
+fn assert_restored(s: FakeState) needs { std.test.Asserts } {
+    assert !s.tinted
+    assert !s.covered
+}
+
+fn lit() -> Settings { Settings { on: true } }
+
+fn noon(mut s: Session, e: Event, now: u64) -> Step { s.step(e, now, 720) }
+
+test "an unconfirmed look from the command line turns itself off" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake([])) } {
+        std.sys.Clock.Test.set_step(std.time.seconds(1))
+        assert run(lit(), true, "/p")? == Outcome.TimedOut
+        let s = FakeControl.look()
+        assert s.paints == 1 && s.covers == 1 && s.deadman == DEADMAN_SECONDS
+        assert_restored(s)
+        assert !std.sys.Fs.exists("/p/settings.json")?
+    }
+}
+
+test "in the menu bar an unconfirmed look turns off but the app stays" {
+    let script: Vec<Event> = []
+    for _ in 0..60u64 { script.push(.Tick) }
+    script.push(.Quit)
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake(script)) } {
+        std.sys.Clock.Test.set_step(std.time.seconds(1))
+        assert run(lit(), false, "/p")? == Outcome.Stopped
+        let s = FakeControl.look()
+        assert s.polls == 61
+        assert s.deadman == 0
+        assert s.numbers[0] == 0
+        assert_restored(s)
+        assert !load_settings("/p").on
+    }
+}
+
+test "confirming a look is remembered, so later launches skip the trial" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake([.Keep, .Quit])) } {
+        assert run(lit(), false, "/p")? == Outcome.Stopped
+        assert_restored(FakeControl.look())
+        let saved = load_settings("/p")
+        assert saved.trusted && saved.on
+        assert !Session.start(saved, saved.trusted, 0).on_trial()
+    }
+}
+
+test "starting switched off leaves the screen alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake([.Tick, .Quit])) } {
+        assert run(Settings {}, false, "/p")? == Outcome.Stopped
+        let s = FakeControl.look()
+        assert s.paints == 0 && s.covers == 0 && s.deadman_set == 0
+    }
+}
+
+test "each change touches only what it has to" {
+    let script: Vec<Event> = [
+        .Keep,
+        .Set { key: .Grain, value: 80 },
+        .Set { key: .Dim, value: 10 },
+        .Set { key: .Drain, value: 40 },
+        .Pick { mode: .Blood },
+        .Shades,
+        .DisplaysChanged,
+        .Quit,
+    ]
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake(script)) } {
+        assert run(lit(), false, "/p")? == Outcome.Stopped
+        let s = FakeControl.look()
+        assert s.paints == 5
+        assert s.covers == 4
+        assert s.grain == 80 && s.drain == 40
+        let saved = load_settings("/p")
+        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Blood && !saved.shades
+    }
+}
+
+test "true color lifts everything and comes back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(fake([.Keep, .Toggle, .Toggle, .Toggle, .Quit])) } {
+        assert run(lit(), false, "/p")? == Outcome.Stopped
+        let s = FakeControl.look()
+        assert s.paints == 2 && s.covers == 2
+        assert_restored(s)
+    }
+}
+
+test "a failed paint or cover undoes everything" (seed: u64) {
+    let f = fake([])
+    if seed % 2 == 0 { f.paint_ok = false } else { f.cover_ok = false }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(f) } {
+        assert run(lit(), false, "/p")? == Outcome.Failed
+        assert_restored(FakeControl.look())
+    }
+}
+
+test "a taken shortcut changes nothing" {
+    let f = fake([])
+    f.open_ok = false
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(f) } {
+        assert run(lit(), false, "/p")? == Outcome.Failed
+        let s = FakeControl.look()
+        assert s.paints == 0 && s.covers == 0
+    }
+}
+
+test "a stop file ends the run, and a leftover one doesn't" {
+    let f = fake([.Keep])
+    f.stop_at = 5
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, Screen.Fake(f) } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/stop", "stop")?
+        assert run(lit(), false, "/p")? == Outcome.Stopped
+        let s = FakeControl.look()
+        assert s.polls == 5
+        assert_restored(s)
+    }
+}
+
+test "reset restores the screen when nothing is running" {
+    let f = fake([])
+    f.tinted = true
+    f.covered = true
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.Process.Test, Screen.Fake(f) } {
+        assert reset("/p")?
+        assert_restored(FakeControl.look())
+    }
+}
+
+test "no change of settings extends a trial" (seed: u64, mut t: std.Tape) {
+    let s = Session.start(lit(), false, 0)
+    for _ in 0..20u64 {
+        let e: Event = match t.pick(5) {
+            0 => .Pick { mode: .Blood }
+            1 => .Set { key: .Dim, value: t.pick(99) }
+            2 => .DisplaysChanged
+            3 => .Shades
+            _ => .Tick
+        }
+        let _ = noon(mut s, e, t.pick(TRIAL_NS))
+    }
+    assert s.trial_left(0) == 30
+    assert noon(mut s, .Shades, TRIAL_NS) == Step.TimedOut
+    assert !s.set.on && s.trial_left(TRIAL_NS) == 0
+}
+
+test "the schedule follows the day and wraps past midnight" {
+    let s = Settings {}
+    assert s.slot_at(420).mode == Mode.Bone
+    assert s.slot_at(1079).mode == Mode.Bone
+    assert s.slot_at(1080).mode == Mode.Plasma
+    assert s.slot_at(1320).mode == Mode.Rust
+    assert s.slot_at(0).mode == Mode.Rust
+    assert s.slot_at(419).mode == Mode.Rust
+}
+
+test "a look picked by hand lasts until the next part of the day" {
+    let s = Session.start(Settings { on: true, scheduled: true }, true, 0)
+    let _ = s.step(.Tick, 0, 1000)
+    assert s.set.mode == Mode.Bone
+    let _ = s.step(.Pick { mode: .Blood }, 0, 1001)
+    let _ = s.step(.Tick, 0, 1079)
+    assert s.set.mode == Mode.Blood
+    let _ = s.step(.Tick, 0, 1080)
+    assert s.set.mode == Mode.Plasma
+}
+
+test "turning the schedule on applies it at once, without switching the screen on" {
+    let s = Session.start(Settings { mode: .Blood }, true, 0)
+    let _ = s.step(.Set { key: .Scheduled, value: 1 }, 0, 1100)
+    assert s.set.mode == Mode.Plasma && !s.set.on
+    let _ = s.step(.Set { key: .EveningLook, value: 3 }, 0, 1101)
+    assert s.set.mode == Mode.Blood
+}
+
+test "settings survive saving, and a damaged or wild file is made safe" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        assert load_settings("/p") == Settings {}
+        let s = Settings { on: true, mode: .Rust, grain: 7, scheduled: true, trusted: true }
+        save_settings("/p", s)?
+        assert load_settings("/p") == s
+        std.sys.write_text("/p/settings.json", "{oops")?
+        assert load_settings("/p") == Settings {}
+        save_settings("/p", Settings { dim: 5000, grain: 900, night: Slot { minute: 99999, mode: .Bone } })?
+        let wild = load_settings("/p")
+        assert wild.dim == MAX_DIM && wild.grain == 100 && wild.night.minute < DAY_MINUTES
+    }
+}
+
+test "codes from the panel become events" {
+    assert event_of(100, 1) == Event.Set { key: .On, value: 1 }
+    assert event_of(114, 2) == Event.Set { key: .NightLook, value: 2 }
+    assert event_of(115, 2) == Event.Tick
+    assert event_of(5, 3) == Event.Pick { mode: .Blood }
+    assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
+    assert Settings {}.numbers(0).len() == 16
+}
+
+test "every combination stays readable" (seed: u64, mut t: std.Tape) {
+    let s = Settings {
+        mode: Mode.at(t.pick(4)), dim: t.pick(1000), matte: t.pick(1000), warmth: t.pick(1000)
+    }
+    let out = tinted(flat(), tint(s), t.pick(2) == 1)
+    assert out.r[2] >= 0.5
+    assert out.r[2] - out.r[0] >= 0.35
+    assert out.r[0] <= out.r[1] && out.r[1] <= out.r[2]
+    assert out.r[2] <= 1.0 && out.g[2] <= out.r[2] && out.b[2] <= out.r[2]
+}
+
+test "grain has one opacity, a steady average and the right size" {
+    let side: u64 = 64
+    let g = grain_tile(side)
+    assert g.len() == side * side * 4
+    let sum: u64 = 0
+    for i in 0..side * side {
+        assert g[i * 4 + 3].to_u64() == MAX_GRAIN
+        assert g[i * 4] <= g[i * 4 + 3]
+        sum += g[i * 4].to_u64()
+    }
+    let mean = sum / (side * side)
+    assert mean >= 26 && mean <= 32
+}
+
+test "options" {
+    let .Ok(o) = parse_on(["red", "--dim", "20", "--grain", "0", "--no-shades", "--no-gray"]) else { assert false; return }
+    assert o.mode == Mode.Blood && o.dim == 20 && o.grain == 0 && o.drain == 0 && !o.shades && o.on
+    let .Ok(plain) = parse_on(["ember"]) else { assert false; return }
+    assert plain.mode == Mode.Rust && plain.shades
+    assert parse_on(["--dim", "41"]).is_err()
+    assert parse_on(["--dim"]).is_err()
+    assert parse_on(["--grain", "101"]).is_err()
+    assert parse_on(["blue"]).is_err()
+}
+
+test "16 shades keep black, white and order" {
+    assert stepped(0.0) == 0.0
+    assert stepped(1.0) > 0.9999 && stepped(1.0) <= 1.0001
+    let last: f32 = 0.0
+    for i in 1..=1000u64 {
+        let v = stepped(i.to_f32() / 1000.0)
+        assert v >= last
+        last = v
+    }
+}
+
+test "16 shades flatten the middle of a step and jump between steps" {
+    let flat_rise = stepped(7.1 / 15.0) - stepped(6.9 / 15.0)
+    let edge_rise = stepped(7.6 / 15.0) - stepped(7.4 / 15.0)
+    assert edge_rise > flat_rise * 10.0
+}

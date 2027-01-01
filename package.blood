@@ -1,0 +1,22 @@
+/// Pulp: a paper-like screen for macOS.
+Package {
+    name: "pulp"
+    version: "0.1.0"
+    entry: "pulp.main"
+    ffi: Ffi {
+        symbols: [
+            "pulp_*",
+            "CGGetActiveDisplayList",
+            "CGDisplayGammaTableCapacity",
+            "CGGetDisplayTransferByTable",
+            "CGSetDisplayTransferByTable",
+            "CGDisplayRestoreColorSyncSettings",
+        ]
+        macos: Link {
+            c_sources: ["native/host.m", "native/panel.m"]
+            include_dirs: ["native"]
+            c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Carbon", "CoreGraphics", "QuartzCore"]
+        }
+    }
+}

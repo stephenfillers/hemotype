@@ -1,0 +1,172 @@
+namespace pulp
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Stopped, TimedOut, AlreadyRunning, Failed }
+
+/// How long the process may outlive an unconfirmed trial before the system ends it.
+pub const DEADMAN_SECONDS: u32 = 40
+priv const POLL_MS: u32 = 250
+
+priv fn lock_path(dir: str) -> str { std.path.join(dir, "lock") }
+priv fn pid_path(dir: str) -> str { std.path.join(dir, "pid") }
+priv fn stop_path(dir: str) -> str { std.path.join(dir, "stop") }
+
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+
+/// Undoes everything. Nothing Pulp does outlives its process, so there's no saved state to lose.
+priv fn restore_all() needs { Screen } {
+    Screen.uncover()
+    Screen.restore_color()
+}
+
+/// Makes the screen match `want`, doing only what changed since `shown`. `fresh` redoes it all.
+priv fn apply(want: Settings, shown: Settings, base: Vec<Table>, fresh: bool) -> bool needs { Screen, std.sys.Stdio } {
+    if !want.on {
+        if shown.on { restore_all() }
+        return true
+    }
+    if base.is_empty() { return false }
+    let first = fresh || !shown.on
+    let look = tint(want)
+    if first || look != tint(shown) || want.shades != shown.shades {
+        for i in 0..base.len() {
+            if !Screen.paint(tinted(base[i], look, want.shades)) { return false }
+        }
+    }
+    if first || want.drain != shown.drain || want.grain != shown.grain {
+        if !Screen.cover(want.drain, want.grain) {
+            say("pulp: couldn't drain the color or show the grain")
+            return false
+        }
+    }
+    true
+}
+
+/// The local time of day in minutes, or noon if the time zone can't be read.
+priv fn minute_now() -> u64 needs { std.sys.Clock } {
+    let t = std.time.local(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => return 720 }
+    t.time.hour.to_u64() * 60 + t.time.minute.to_u64()
+}
+
+priv fn save_quietly(dir: str, s: Settings) needs { std.sys.Fs, std.sys.Stdio } {
+    save_settings(dir, s) catch { std.sys.IoError { .. } => say("pulp: couldn't save the settings") }
+}
+
+priv fn stop_asked(dir: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(stop_path(dir)) ?? false }
+
+priv fn take_lock(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Runs the menu bar app until asked to stop, restoring the screen on every exit.
+///
+/// With `once`, `start` is a trial from the command line: it's always unconfirmed, ends the app if
+/// it times out, and isn't saved.
+pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let fd = std.sys.Fs.open(lock_path(dir), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if !take_lock(fd) { return .AlreadyRunning }
+    std.sys.Fs.remove_tree(stop_path(dir))?
+
+    if !Screen.open() {
+        say("pulp: a shortcut is already used by another app, so nothing was changed")
+        return .Failed
+    }
+    std.sys.write_text(pid_path(dir), "${std.os.current_pid()}")?
+    defer restore_all()
+    let side = Screen.tile_side()
+    if !Screen.load_grain(grain_tile(side), side) {
+        say("pulp: couldn't make the grain")
+        return .Failed
+    }
+
+    Screen.restore_color()
+    let base = Screen.capture()
+    let s = Session.start(start, start.trusted && !once, std.sys.Clock.now())
+    let shown = Settings { on: false, ..start }
+    let saved = start
+    let synced: Vec<i32> = []
+    let guarded = false
+    let fresh = false
+    let out: Outcome = .Stopped
+    loop {
+        // The guard goes up before the screen changes and comes down after.
+        if s.on_trial() && !guarded { Screen.deadman(DEADMAN_SECONDS) }
+        if !apply(s.set, shown, base, fresh) {
+            say("pulp: couldn't change the display colors")
+            out = .Failed
+            break
+        }
+        if !s.on_trial() && guarded { Screen.deadman(0) }
+        guarded = s.on_trial()
+        shown = s.set
+        fresh = false
+        let numbers = s.set.numbers(s.trial_left(std.sys.Clock.now()))
+        if numbers != synced {
+            Screen.sync(numbers)
+            synced = numbers
+        }
+
+        let e = Screen.poll(POLL_MS)
+        // Saving waits for a quiet moment, so dragging a slider doesn't write a file per step.
+        if !once && e == Event.Tick && s.set != saved {
+            save_quietly(dir, s.set)
+            saved = s.set
+        }
+        let asked = stop_asked(dir)
+        match s.step(if asked { Event.Quit } else { e }, std.sys.Clock.now(), minute_now()) {
+            .Go => {}
+            .Reload => {
+                Screen.restore_color()
+                base = Screen.capture()
+                fresh = true
+            }
+            .Stop => break
+            .TimedOut => if once {
+                out = .TimedOut
+                break
+            }
+        }
+    }
+    if !once && s.set != saved && out == Outcome.Stopped { save_quietly(dir, s.set) }
+    out
+}
+
+/// Stops a running Pulp if there is one, by force if it won't answer, then undoes its changes.
+pub fn reset(dir: str) -> bool needs { Screen, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let fd = std.sys.Fs.open(lock_path(dir), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let held = take_lock(fd)
+    if !held {
+        std.sys.write_text(stop_path(dir), "stop")?
+        for _ in 0..15u64 {
+            std.sys.Clock.sleep(std.time.millis(200))
+            if take_lock(fd) {
+                held = true
+                break
+            }
+        }
+    }
+    if !held {
+        // The lock is still held, so the process that wrote its number is alive and stuck.
+        let pid = std.num.parse_u64((std.sys.Fs.read_text(pid_path(dir)) ?? "").trim()) ?? 0
+        if pid > 1 {
+            let cmd = std.sys.command("/bin/kill")
+            cmd.args = ["-9", "$pid"]
+            let _ = std.sys.Process.run(cmd) catch {
+                std.sys.IoError { .. } | std.sys.Nonzero { .. } => { say("pulp: couldn't end the stuck process"); return false }
+            }
+            std.sys.Clock.sleep(std.time.millis(300))
+            held = take_lock(fd)
+        }
+    }
+    if !held {
+        say("pulp: another copy is still running. Quit it in Activity Monitor, then run reset again.")
+        return false
+    }
+    std.sys.Fs.remove_tree(stop_path(dir))?
+    restore_all()
+    true
+}
