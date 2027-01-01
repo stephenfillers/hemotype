@@ -1,0 +1,28 @@
+cask "hemotype" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/stephenfillers/hemotype/releases/download/v#{version}/Hemotype-#{version}.zip"
+  name "Hemotype"
+  desc "Makes the screen look like e-ink, from the menu bar"
+  homepage "https://github.com/stephenfillers/hemotype"
+
+  depends_on arch: :arm64
+  depends_on macos: :sequoia
+
+  app "Hemotype.app"
+  binary "#{appdir}/Hemotype.app/Contents/MacOS/hemotype"
+
+  uninstall quit: "io.github.stephenfillers.hemotype"
+
+  zap trash: "~/Library/Application Support/Hemotype"
+
+  caveats <<~EOS
+    Hemotype isn't signed with an Apple developer certificate, so macOS blocks it the
+    first time. Open it once, then go to System Settings > Privacy & Security and choose
+    Open Anyway.
+
+    If the screen ever gets stuck, this puts it back to normal:
+      hemotype reset
+  EOS
+end

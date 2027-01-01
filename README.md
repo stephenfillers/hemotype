@@ -1,12 +1,37 @@
 # Hemotype
 
-An e-ink screen for your Mac, in the menu bar. Written in Blood. Prototype.
+An e-ink screen for your Mac, in the menu bar. Written in [Blood](https://github.com/anomalyco/blood).
+
+Pick a vial, and the whole screen turns to paper: drained of color, tinted, and printed in a few shades with a
+fine pattern of dots. Everything is undone the moment you turn it off.
+
+## Install
+
+Needs a Mac with Apple silicon and macOS 15 or later.
+
+```sh
+brew install --cask stephenfillers/tap/hemotype
+```
+
+Hemotype isn't signed with an Apple developer certificate, so macOS blocks it the first time. Open it once,
+then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+
+It uses parts of macOS that Apple doesn't document, so a macOS update could break it. If the screen ever gets
+stuck, `hemotype reset` puts it back to normal.
+
+To remove it, with its settings: `brew uninstall --zap --cask hemotype`.
+
+## Build it yourself
+
+With Blood 0.0.30 and Apple's Command Line Tools:
 
 ```sh
 ./build.sh           # makes bin/hemotype and bin/Hemotype.app
 open bin/Hemotype.app
-bin/hemotype help        # trying looks from the terminal
+bin/hemotype help    # trying looks from the terminal
 ```
+
+`tools/release.sh` runs the tests and makes the zip and the Homebrew recipe in `dist`. It publishes nothing.
 
 Settings are saved in `~/Library/Application Support/Hemotype/settings.json`. The app was called Pulp and
 then Bloodleaf; until it has settings of its own, it starts from theirs.
@@ -50,7 +75,8 @@ normal screen back. It changes no system settings and never opens at login.
 | `native/vials.h` | The name, story and motion of every vial |
 | `native/scene.m` | The panel's vials, ray traced with Metal |
 | `native/logo.m` | Drawing the menu bar icon |
-| `tools/make-icon.sh` | Draws the app icon from `native/scene.m` |
+| `tools/make-icon.sh` | Draws the app icon, half from `native/scene.m` and half in ink |
+| `tools/release.sh` | Makes a release, with `tools/hemotype.rb.in` as the recipe |
 | `hemotype_tests.blood` | Tests, run against a fake screen |
 
 Everything happens in the sheet, in this order: it drains the color, adds the speckle, mixes in a faint
@@ -63,3 +89,7 @@ The sheet uses undocumented macOS classes, so a macOS update could break it. If 
 stops and the screen stays normal.
 
 Built with Blood 0.0.30, which is pre-alpha: newer versions may need code changes.
+
+## License
+
+[MIT](LICENSE)

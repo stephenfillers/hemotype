@@ -3,6 +3,7 @@
 // loop, so the screen keeps up with the sliders.
 //
 // Its look is a laboratory: lab.m draws the controls and scene.m the vials.
+#import <dlfcn.h>
 #import "hemotype.h"
 #import "logo.h"
 #import "keys.h"
@@ -965,12 +966,19 @@ NSView *hemotype_panel_view(void) {
     return g_content;
 }
 
+// The icon stays lit while the panel is open. Its button puts that out when the mouse is let go, so this looks again then.
+static void light_icon(void) {
+    [g_item.button highlight:g_window.visible];
+    if (NSEvent.pressedMouseButtons) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ light_icon(); });
+}
+
 static void hide_case(void);
 static void close_panel(void) {
     let_go();
     hide_case();
     [g_window orderOut:nil];
     each_scene(^(HemotypeScene *v) { scene_forget((CAMetalLayer *)v.layer); });  // their clocks stop with the window
+    light_icon();
 }
 
 @interface HemotypeWindow : NSPanel
@@ -980,6 +988,30 @@ static void close_panel(void) {
 - (void)cancelOperation:(id)sender { (void)sender; close_panel(); }
 - (void)keyDown:(NSEvent *)e { if (e.keyCode == 53) close_panel(); else [super keyDown:e]; }
 @end
+
+// The pointer is an arrow over the panel and its drawer. macOS ignores what an app in the background asks of the
+// pointer, so the app in front, which still sees it move, could leave its own there, such as the one for resizing.
+@interface HemotypePointer : NSObject
+@end
+@implementation HemotypePointer
+- (void)cursorUpdate:(NSEvent *)e { (void)e; [NSCursor.arrowCursor set]; }
+- (void)mouseEntered:(NSEvent *)e { (void)e; [NSCursor.arrowCursor set]; }
+- (void)mouseExited:(NSEvent *)e { (void)e; }
+- (void)mouseMoved:(NSEvent *)e { (void)e; [NSCursor.arrowCursor set]; }
+@end
+
+static void keep_arrow(NSView *view) {
+    static HemotypePointer *pointer;
+    if (!pointer) {
+        pointer = [HemotypePointer new];
+        int (*connection)(void) = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+        int (*set)(int, int, CFStringRef, CFTypeRef) = dlsym(RTLD_DEFAULT, "CGSSetConnectionProperty");
+        if (connection && set) set(connection(), connection(), CFSTR("SetsCursorInBackground"), kCFBooleanTrue);
+    }
+    [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingCursorUpdate | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
+          owner:pointer userInfo:nil]];
+}
 
 static NSPanel *make_window(NSView *view) {
     NSPanel *w = [[HemotypeWindow alloc] initWithContentRect:view.frame
@@ -994,6 +1026,7 @@ static NSPanel *make_window(NSView *view) {
     w.collectionBehavior = STAYS;
     w.animationBehavior = NSWindowAnimationBehaviorNone;  // the panel and the drawer come and go as one
     w.contentView = view;
+    keep_arrow(view);
     return w;
 }
 
@@ -1226,18 +1259,43 @@ static void release_case(NSEvent *e) {
     move_case(g_reach + 0.15 * g_speed > OUT / 2.0);
 }
 
+// When a click outside the panel last closed it, in seconds since the Mac started.
+static double g_left;
+
+// A click anywhere but in the panel closes it. macOS counts the icon as somewhere else too, and may tell of a
+// click on it here before or after the icon does, so those are left to the icon.
+static void click_away(NSPoint at) {
+    if (!g_window.visible || NSPointInRect(at, NSInsetRect(g_item.button.window.frame, 0, -2))) return;
+    close_panel();
+    g_left = CACurrentMediaTime();
+}
+
+static void open_panel(void);
+
 @interface HemotypeMenu : NSObject
 @end
 @implementation HemotypeMenu
 - (void)clicked:(id)sender {
     (void)sender;
-    NSEvent *e = NSApp.currentEvent;
+    [self pressed:NSApp.currentEvent];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ light_icon(); });  // the button goes out after this
+}
+- (void)pressed:(NSEvent *)e {
     if (e.type == NSEventTypeRightMouseDown || (e.type == NSEventTypeLeftMouseDown && e.modifierFlags & NSEventModifierFlagControl)) {
-        NSView *b = g_item.button;
+        NSStatusBarButton *b = g_item.button;
+        close_panel();
+        [b highlight:YES];
         [choices() popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, b.flipped ? NSHeight(b.bounds) + 5 : -5) inView:b];
+        light_icon();
         return;
     }
-    if (g_window.visible) { close_panel(); return; }
+    // On another display the icon is a copy elsewhere, so the same click may have closed the panel just now.
+    if (g_window.visible) close_panel();
+    else if (CACurrentMediaTime() - g_left > 0.15) open_panel();
+}
+@end
+
+static void open_panel(void) {
     NSView *view = hemotype_panel_view();
     if (!g_window) g_window = make_window(view);
     NSWindow *bar = g_item.button.window;
@@ -1249,8 +1307,8 @@ static void release_case(NSEvent *e) {
     show_case();
     [(HemotypePanelView *)view refresh];  // now that it shows, the vials can move
     [g_window invalidateShadow];
+    light_icon();
 }
-@end
 
 static NSImage *bar_icon(void) {
     bool on = g_shown[V_ON];
@@ -1275,7 +1333,13 @@ void hemotype_menu_open(void) {
     g_item.button.action = @selector(clicked:);
     [g_item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
     [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
-                                           handler:^(NSEvent *e) { (void)e; close_panel(); }];
+                                           handler:^(NSEvent *e) { (void)e; click_away(NSEvent.mouseLocation); }];
+    // Taking the click before the button does keeps the highlight steady. VoiceOver still uses the button's action.
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown handler:^NSEvent *(NSEvent *e) {
+        if (!g_item.button.window || e.window != g_item.button.window) return e;
+        [menu pressed:e];
+        return nil;
+    }];
 }
 
 void hemotype_sync(const int32_t *values, size_t n) {

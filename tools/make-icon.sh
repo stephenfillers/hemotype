@@ -5,6 +5,6 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/Hemotype.iconset"
-clang -fobjc-arc -Inative -framework AppKit -framework Metal tools/icon.m native/scene.m -o "$work/icon"
+clang -fobjc-arc -Inative -framework AppKit -framework Metal -framework QuartzCore tools/icon.m native/scene.m -o "$work/icon"
 "$work/icon" "$work/Hemotype.iconset"
 iconutil -c icns "$work/Hemotype.iconset" -o assets/Hemotype.icns
