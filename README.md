@@ -1,5 +1,7 @@
 # Hemotype
 
+![A vial of blood, half of it glass in the dark and half of it ink on paper, beside the name Hemotype](assets/readme/vial.png)
+
 An e-ink screen for your Mac, in the menu bar. Written in [Blood](https://github.com/anomalyco/blood).
 
 ![A desktop turned to gray paper by Hemotype, with its panel of four vials and sliders open on the right](assets/readme/hemotype.jpg)
@@ -94,7 +96,7 @@ normal screen back. It changes no system settings and never opens at login.
 | `native/vials.h` | The name, story and motion of every vial |
 | `native/scene.m` | The panel's vials, ray traced with Metal |
 | `native/logo.m` | Drawing the menu bar icon |
-| `tools/make-icon.sh` | Draws the app icon, half from `native/scene.m` and half in ink |
+| `tools/make-icon.sh` | Draws the app icon from two renders of a vial, one of them in ink |
 | `tools/release.sh` | Makes a release, with `tools/hemotype.rb.in` as the recipe |
 | `hemotype_tests.blood` | Tests, run against a fake screen |
 
