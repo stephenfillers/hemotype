@@ -1,4 +1,4 @@
-namespace pulp
+namespace bloodleaf
 
 /// A time of day, in minutes after midnight, and the look that starts then.
 @derive(std.Json, Copy, Eq, Show)
@@ -8,7 +8,7 @@ pub struct Slot { pub minute: u64, pub mode: Mode }
 @derive(std.Json, Copy, Eq, Show)
 pub struct Settings {
     pub on: bool = false
-    pub mode: Mode = Mode.Bone
+    pub mode: Mode = Mode.Vellum
     pub grain: u64 = 50
     pub matte: u64 = 50
     pub warmth: u64 = 100
@@ -16,14 +16,14 @@ pub struct Settings {
     pub dim: u64 = 0
     pub shades: bool = true
     pub scheduled: bool = false
-    pub day: Slot = Slot { minute: 420, mode: Mode.Bone }
-    pub evening: Slot = Slot { minute: 1080, mode: Mode.Plasma }
-    pub night: Slot = Slot { minute: 1320, mode: Mode.Rust }
+    pub day: Slot = Slot { minute: 420, mode: Mode.Vellum }
+    pub evening: Slot = Slot { minute: 1080, mode: Mode.Gilt }
+    pub night: Slot = Slot { minute: 1320, mode: Mode.Cinnabar }
     /// Set once a look has been confirmed, after which the 30-second trial is skipped.
     pub trusted: bool = false
 }
 
-/// One thing on the panel. The order matches `V_*` in `native/pulp.h`.
+/// One thing on the panel. The order matches `V_*` in `native/bloodleaf.h`.
 @derive(Copy, Eq, Show)
 pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook }
 
@@ -98,8 +98,23 @@ pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
 priv fn settings_path(dir: str) -> str { std.path.join(dir, "settings.json") }
 
 /// The saved settings, or the defaults if there are none or the file can't be read.
+struct Renamed { old: str, new: str }
+
+const RENAMED: [Renamed; 7] = [
+    Renamed { old: "Bone", new: "Vellum" },
+    Renamed { old: "Plasma", new: "Gilt" },
+    Renamed { old: "Candle", new: "Gilt" },
+    Renamed { old: "Rust", new: "Cinnabar" },
+    Renamed { old: "Hellfire", new: "Cinnabar" },
+    Renamed { old: "Blood", new: "Oxblood" },
+    Renamed { old: "Vampire", new: "Oxblood" },
+]
+
 pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(settings_path(dir)) ?? ""
+    // The app was called Pulp at first; its settings are picked up the first time.
+    let text = std.sys.Fs.read_text(settings_path(dir)) ?? (std.sys.Fs.read_text(std.path.normalize(std.path.join(dir, "../Pulp/settings.json"))) ?? "")
+    // Files from before the looks were renamed still hold the old names.
+    for r in RENAMED { text = text.replace("\"${r.old}\"", "\"${r.new}\"") }
     let s: Option<Settings> = try std.json.decode<Settings>(text)
     (s ?? Settings {}).safe()
 }

@@ -1,4 +1,4 @@
-namespace pulp
+namespace bloodleaf
 
 struct FakeState {
     script: Vec<Event>
@@ -147,7 +147,7 @@ test "each change touches only what it has to" {
         .Set { key: .Grain, value: 80 },
         .Set { key: .Dim, value: 10 },
         .Set { key: .Drain, value: 40 },
-        .Pick { mode: .Blood },
+        .Pick { mode: .Oxblood },
         .Shades,
         .DisplaysChanged,
         .Quit,
@@ -159,7 +159,7 @@ test "each change touches only what it has to" {
         assert s.covers == 4
         assert s.grain == 80 && s.drain == 40
         let saved = load_settings("/p")
-        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Blood && !saved.shades
+        assert saved.grain == 80 && saved.dim == 10 && saved.mode == Mode.Oxblood && !saved.shades
     }
 }
 
@@ -218,7 +218,7 @@ test "no change of settings extends a trial" (seed: u64, mut t: std.Tape) {
     let s = Session.start(lit(), false, 0)
     for _ in 0..20u64 {
         let e: Event = match t.pick(5) {
-            0 => .Pick { mode: .Blood }
+            0 => .Pick { mode: .Oxblood }
             1 => .Set { key: .Dim, value: t.pick(99) }
             2 => .DisplaysChanged
             3 => .Shades
@@ -233,43 +233,43 @@ test "no change of settings extends a trial" (seed: u64, mut t: std.Tape) {
 
 test "the schedule follows the day and wraps past midnight" {
     let s = Settings {}
-    assert s.slot_at(420).mode == Mode.Bone
-    assert s.slot_at(1079).mode == Mode.Bone
-    assert s.slot_at(1080).mode == Mode.Plasma
-    assert s.slot_at(1320).mode == Mode.Rust
-    assert s.slot_at(0).mode == Mode.Rust
-    assert s.slot_at(419).mode == Mode.Rust
+    assert s.slot_at(420).mode == Mode.Vellum
+    assert s.slot_at(1079).mode == Mode.Vellum
+    assert s.slot_at(1080).mode == Mode.Gilt
+    assert s.slot_at(1320).mode == Mode.Cinnabar
+    assert s.slot_at(0).mode == Mode.Cinnabar
+    assert s.slot_at(419).mode == Mode.Cinnabar
 }
 
 test "a look picked by hand lasts until the next part of the day" {
     let s = Session.start(Settings { on: true, scheduled: true }, true, 0)
     let _ = s.step(.Tick, 0, 1000)
-    assert s.set.mode == Mode.Bone
-    let _ = s.step(.Pick { mode: .Blood }, 0, 1001)
+    assert s.set.mode == Mode.Vellum
+    let _ = s.step(.Pick { mode: .Oxblood }, 0, 1001)
     let _ = s.step(.Tick, 0, 1079)
-    assert s.set.mode == Mode.Blood
+    assert s.set.mode == Mode.Oxblood
     let _ = s.step(.Tick, 0, 1080)
-    assert s.set.mode == Mode.Plasma
+    assert s.set.mode == Mode.Gilt
 }
 
 test "turning the schedule on applies it at once, without switching the screen on" {
-    let s = Session.start(Settings { mode: .Blood }, true, 0)
+    let s = Session.start(Settings { mode: .Oxblood }, true, 0)
     let _ = s.step(.Set { key: .Scheduled, value: 1 }, 0, 1100)
-    assert s.set.mode == Mode.Plasma && !s.set.on
+    assert s.set.mode == Mode.Gilt && !s.set.on
     let _ = s.step(.Set { key: .EveningLook, value: 3 }, 0, 1101)
-    assert s.set.mode == Mode.Blood
+    assert s.set.mode == Mode.Oxblood
 }
 
 test "settings survive saving, and a damaged or wild file is made safe" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/p")?
         assert load_settings("/p") == Settings {}
-        let s = Settings { on: true, mode: .Rust, grain: 7, scheduled: true, trusted: true }
+        let s = Settings { on: true, mode: .Cinnabar, grain: 7, scheduled: true, trusted: true }
         save_settings("/p", s)?
         assert load_settings("/p") == s
         std.sys.write_text("/p/settings.json", "{oops")?
         assert load_settings("/p") == Settings {}
-        save_settings("/p", Settings { dim: 5000, grain: 900, night: Slot { minute: 99999, mode: .Bone } })?
+        save_settings("/p", Settings { dim: 5000, grain: 900, night: Slot { minute: 99999, mode: .Vellum } })?
         let wild = load_settings("/p")
         assert wild.dim == MAX_DIM && wild.grain == 100 && wild.night.minute < DAY_MINUTES
     }
@@ -279,7 +279,7 @@ test "codes from the panel become events" {
     assert event_of(100, 1) == Event.Set { key: .On, value: 1 }
     assert event_of(114, 2) == Event.Set { key: .NightLook, value: 2 }
     assert event_of(115, 2) == Event.Tick
-    assert event_of(5, 3) == Event.Pick { mode: .Blood }
+    assert event_of(5, 3) == Event.Pick { mode: .Oxblood }
     assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
     assert Settings {}.numbers(0).len() == 16
 }
@@ -311,9 +311,9 @@ test "grain has one opacity, a steady average and the right size" {
 
 test "options" {
     let .Ok(o) = parse_on(["red", "--dim", "20", "--grain", "0", "--no-shades", "--no-gray"]) else { assert false; return }
-    assert o.mode == Mode.Blood && o.dim == 20 && o.grain == 0 && o.drain == 0 && !o.shades && o.on
+    assert o.mode == Mode.Oxblood && o.dim == 20 && o.grain == 0 && o.drain == 0 && !o.shades && o.on
     let .Ok(plain) = parse_on(["ember"]) else { assert false; return }
-    assert plain.mode == Mode.Rust && plain.shades
+    assert plain.mode == Mode.Cinnabar && plain.shades
     assert parse_on(["--dim", "41"]).is_err()
     assert parse_on(["--dim"]).is_err()
     assert parse_on(["--grain", "101"]).is_err()
@@ -335,4 +335,31 @@ test "16 shades flatten the middle of a step and jump between steps" {
     let flat_rise = stepped(7.1 / 15.0) - stepped(6.9 / 15.0)
     let edge_rise = stepped(7.6 / 15.0) - stepped(7.4 / 15.0)
     assert edge_rise > flat_rise * 10.0
+}
+
+test "settings saved under any old look name still load" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        for r in RENAMED {
+            save_settings("/p", Settings { on: true, mode: .Oxblood, grain: 60, trusted: true })?
+            let file = std.sys.Fs.read_text("/p/settings.json")?.replace("\"Oxblood\"", "\"${r.old}\"")
+            std.sys.write_text("/p/settings.json", file)?
+            let s = load_settings("/p")
+            assert s.grain == 60 && s.on && s.trusted
+            assert std.json.encode(s).contains("\"${r.new}\"")
+        }
+    }
+}
+
+test "settings from when the app was called Pulp are used until there are new ones" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s/Pulp")?
+        std.sys.Fs.make_dir_all("/s/Bloodleaf")?
+        let old = Settings { mode: .Cinnabar, grain: 71, trusted: true }
+        save_settings("/s/Pulp", old)?
+        assert load_settings("/s/Bloodleaf") == old
+        save_settings("/s/Bloodleaf", Settings { grain: 12 })?
+        assert load_settings("/s/Bloodleaf").grain == 12
+        assert load_settings("/s/Pulp") == old
+    }
 }

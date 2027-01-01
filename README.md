@@ -1,21 +1,21 @@
-# Pulp
+# Bloodleaf
 
 An e-ink screen for your Mac, in the menu bar. Written in Blood. Prototype.
 
 ```sh
-./build.sh           # makes bin/pulp and bin/Pulp.app
-open bin/Pulp.app
-bin/pulp help        # trying looks from the terminal
+./build.sh           # makes bin/bloodleaf and bin/Bloodleaf.app
+open bin/Bloodleaf.app
+bin/bloodleaf help        # trying looks from the terminal
 ```
 
-Settings are saved in `~/Library/Application Support/Pulp/settings.json`.
+Settings are saved in `~/Library/Application Support/Bloodleaf/settings.json`.
 
 ## Undoing things
 
-Everything Pulp does ends with its process: quitting, crashing or restarting the Mac all bring the
+Everything Bloodleaf does ends with its process: quitting, crashing or restarting the Mac all bring the
 normal screen back. It changes no system settings and never opens at login.
 
-`bin/pulp reset` stops a running copy, by force if it's stuck.
+`bin/bloodleaf reset` stops a running copy, by force if it's stuck.
 
 ## How it works
 
@@ -27,13 +27,15 @@ normal screen back. It changes no system settings and never opens at login.
 | `app.blood` | Running, restoring and resetting |
 | `screen.blood` | The `Screen` service and its macOS layer |
 | `native/host.m` | The click-through sheet (gray and grain) and the shortcuts |
-| `native/panel.m` | The menu bar drop and its panel |
-| `pulp_tests.blood` | Tests, run against a fake screen |
+| `native/panel.m` | The menu bar icon and its panel |
+| `native/logo.m` | The logo; `tools/make-icon.sh` turns it into the app icon |
+| `native/title.h` | The title's outlines, from UnifrakturCook Bold (SIL Open Font License) |
+| `bloodleaf_tests.blood` | Tests, run against a fake screen |
 
 The order matters: the sheet turns the picture gray, then the display's colour tables tint it. The
 Color Filters setting in macOS can't do the graying, because it runs last and would gray the tint.
 
 The sheet uses undocumented macOS classes, so a macOS update could break it. With Drain
-color at 0, Pulp runs without them.
+color at 0, Bloodleaf runs without them.
 
 Built with Blood 0.0.30, which is pre-alpha: newer versions may need code changes.

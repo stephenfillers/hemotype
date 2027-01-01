@@ -1,28 +1,28 @@
-// The menu bar drop and the panel under it. Controls show what Blood last sent through pulp_sync
-// and report changes with pulp_push. Everything is drawn by hand as a gothic window at night: bone
-// lines on oxblood black, with the looks as stained glass.
-// Dragging is handled one event at a time, never in a nested
+// The menu bar icon and the panel under it. Controls show what Blood last sent through bloodleaf_sync
+// and report changes with bloodleaf_push. Dragging is handled one event at a time, never in a nested
 // loop, so the screen keeps up with the sliders.
-#import "pulp.h"
+//
+// The looks are stained-glass windows and carry the ornament; everything else stays plain.
+#import "bloodleaf.h"
+#import "logo.h"
+#include "title.h"
 
 static int32_t g_shown[V_COUNT];
 static NSStatusItem *g_item;
 static NSPanel *g_window;
 static NSView *g_content;
 
-static NSString *const LOOKS[] = {@"Bone", @"Plasma", @"Rust", @"Blood"};
+static NSString *const LOOKS[] = {@"Vellum", @"Gilt", @"Cinnabar", @"Oxblood"};
 // Each look's glass, lit from above: the top color, then the bottom.
 static const int GLASS[][2] = {{0xF4ECDC, 0xB9AC94}, {0xF3BC62, 0xA8641C}, {0xDD6A2C, 0x7A2A0E}, {0xF0404A, 0x7E0A12}};
-enum { WIDTH = 356, EDGE = 30, PEAK = 15 };
+static NSString *const HOURS[] = {@"Dawn", @"Dusk", @"Night"};
+enum { WIDTH = 356, EDGE = 28, PEAK = 20, GABLE = 32 };
 static CGFloat g_peak = WIDTH / 2.0;  // where the card's point sits, under the menu bar icon
 
-static NSColor *rgb(int hex) {
-    return [NSColor colorWithSRGBRed:(hex >> 16 & 255) / 255.0 green:(hex >> 8 & 255) / 255.0
-                                blue:(hex & 255) / 255.0 alpha:1];
-}
 static NSColor *bone(CGFloat alpha) { return [rgb(0xEBDFCB) colorWithAlphaComponent:alpha]; }
-static NSColor *night(void) { return rgb(0x12070A); }
-static NSColor *blood(void) { return rgb(0xA30F19); }
+static NSColor *gold(CGFloat alpha) { return [rgb(0xCDA862) colorWithAlphaComponent:alpha]; }
+static NSColor *night(void) { return rgb(0x0B0914); }
+static NSColor *blood(void) { return rgb(0xB01020); }
 
 static NSFont *font(NSString *name, CGFloat size) {
     return [NSFont fontWithName:name size:size] ?: [NSFont fontWithName:@"Baskerville" size:size]
@@ -55,51 +55,6 @@ static NSBezierPath *lozenge(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
     return p;
 }
 
-// A pointed window: two arcs, each centered on the opposite side.
-static NSBezierPath *lancet(NSRect r) {
-    CGFloat x = NSMinX(r), y = NSMinY(r), w = NSWidth(r), spring = y + w * 0.866;
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(x, NSMaxY(r))];
-    for (int i = 0; i <= 16; i++) {
-        double a = M_PI / 3 * i / 16;
-        [p lineToPoint:NSMakePoint(x + w - w * cos(a), spring - w * sin(a))];
-    }
-    for (int i = 15; i >= 0; i--) {
-        double a = M_PI / 3 * i / 16;
-        [p lineToPoint:NSMakePoint(x + w * cos(a), spring - w * sin(a))];
-    }
-    [p lineToPoint:NSMakePoint(NSMaxX(r), NSMaxY(r))];
-    [p closePath];
-    return p;
-}
-
-// Pulp's mark: a drop drawn as an ogee arch, pierced like tracery. The piercing also makes it a
-// pen nib.
-static NSBezierPath *mark(NSRect r, bool pierced) {
-    CGFloat x = NSMinX(r), y = NSMinY(r), w = NSWidth(r), h = NSHeight(r), mid = x + w / 2;
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(mid, y)];
-    [p curveToPoint:NSMakePoint(x + w, y + h * 0.66)
-      controlPoint1:NSMakePoint(mid + w * 0.05, y + h * 0.34)
-      controlPoint2:NSMakePoint(x + w, y + h * 0.38)];
-    [p curveToPoint:NSMakePoint(mid, y + h)
-      controlPoint1:NSMakePoint(x + w, y + h * 0.86)
-      controlPoint2:NSMakePoint(mid + w * 0.24, y + h * 0.95)];
-    [p curveToPoint:NSMakePoint(x, y + h * 0.66)
-      controlPoint1:NSMakePoint(mid - w * 0.24, y + h * 0.95)
-      controlPoint2:NSMakePoint(x, y + h * 0.86)];
-    [p curveToPoint:NSMakePoint(mid, y)
-      controlPoint1:NSMakePoint(x, y + h * 0.38)
-      controlPoint2:NSMakePoint(mid - w * 0.05, y + h * 0.34)];
-    [p closePath];
-    if (pierced) {
-        [p appendBezierPath:lozenge(mid, y + h * 0.62, w * 0.30, h * 0.24)];
-        [p appendBezierPathWithRect:NSMakeRect(mid - w * 0.035, y + h * 0.73, w * 0.07, h * 0.27)];
-        p.windingRule = NSWindingRuleEvenOdd;
-    }
-    return p;
-}
-
 // A frame whose corners are bitten inwards, like a carved panel.
 static NSBezierPath *carved(NSRect r, CGFloat bite) {
     CGFloat a = NSMinX(r), b = NSMinY(r), c = NSMaxX(r), d = NSMaxY(r), k = bite * 0.45;
@@ -123,33 +78,100 @@ static void stroke(NSBezierPath *p, CGFloat width, NSColor *color) {
     [p stroke];
 }
 
-static void rule(CGFloat x, CGFloat y, CGFloat w) {
-    CGFloat mid = x + w / 2;
+// A section heading between two tapering pen strokes.
+static void heading(NSString *s, CGFloat x, CGFloat y, CGFloat w) {
+    NSFont *f = script(15);
+    CGFloat half = [s sizeWithAttributes:@{NSFontAttributeName: f}].width / 2 + 12, mid = x + w / 2;
+    text(s, f, gold(1), NSMakeRect(x, y - 11, w, 22), NSTextAlignmentCenter);
     for (int side = -1; side <= 1; side += 2) {
-        // Each arm tapers to nothing, like a pen stroke.
         NSBezierPath *arm = [NSBezierPath bezierPath];
-        [arm moveToPoint:NSMakePoint(mid + side * 15, y - 0.8)];
+        [arm moveToPoint:NSMakePoint(mid + side * half, y - 0.8)];
         [arm lineToPoint:NSMakePoint(mid + side * w / 2, y)];
-        [arm lineToPoint:NSMakePoint(mid + side * 15, y + 0.8)];
-        [bone(0.6) set];
+        [arm lineToPoint:NSMakePoint(mid + side * half, y + 0.8)];
+        [gold(0.6) set];
         [arm fill];
-        [lozenge(mid + side * 10, y, 4, 4) fill];
+        [lozenge(mid + side * half, y, 5, 6) fill];
     }
-    [blood() set];
-    NSBezierPath *gem = lozenge(mid, y, 9, 11);
-    [gem fill];
-    stroke(gem, 1, bone(0.85));
+}
+
+// MARK: stonework
+
+static NSGradient *stone(void) {
+    static NSGradient *g;
+    if (!g) g = [[NSGradient alloc] initWithColors:@[rgb(0x8B89A0), rgb(0x4B4962), rgb(0x1F1D30)]];
+    return g;
+}
+
+// Carved stone, lit from the left.
+static void carve(NSBezierPath *p, CGFloat shine) {
+    [stone() drawInBezierPath:p angle:0];
+    stroke(p, 0.8, bone(shine));
+}
+
+static NSBezierPath *polygon(const CGFloat *at, int points) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(at[0], at[1])];
+    for (int i = 1; i < points; i++) [p lineToPoint:NSMakePoint(at[2 * i], at[2 * i + 1])];
+    [p closePath];
+    return p;
+}
+
+// A curled stone leaf growing from (x, y); `side` is the way it leans.
+static NSBezierPath *leaf(CGFloat x, CGFloat y, CGFloat side, CGFloat size) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(x, y + size * 0.5)];
+    [p curveToPoint:NSMakePoint(x + side * size, y - size * 0.7)
+      controlPoint1:NSMakePoint(x + side * size * 0.7, y + size * 0.5)
+      controlPoint2:NSMakePoint(x + side * size * 1.25, y)];
+    [p curveToPoint:NSMakePoint(x, y - size * 0.35)
+      controlPoint1:NSMakePoint(x + side * size * 0.75, y - size * 0.25)
+      controlPoint2:NSMakePoint(x + side * size * 0.4, y - size * 0.1)];
+    [p closePath];
+    return p;
+}
+
+// The flower on top of a spire, its foot at (x, y).
+static void finial(CGFloat x, CGFloat y, CGFloat size) {
+    NSBezierPath *p = lozenge(x, y - size * 1.5, size * 0.7, size * 1.5);
+    [p appendBezierPath:leaf(x, y - size * 0.5, 1, size * 0.75)];
+    [p appendBezierPath:leaf(x, y - size * 0.5, -1, size * 0.75)];
+    [gold(1) set];
+    [p fill];
+}
+
+static NSBezierPath *title(const TitleStep *step, size_t count, CGFloat x, CGFloat baseline, CGFloat size) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    CGFloat k = size / 100;
+    NSPoint now = {0, 0};
+    for (size_t i = 0; i < count; i++) {
+        NSPoint a[3];
+        for (int j = 0; j < 3; j++) a[j] = NSMakePoint(x + step[i].at[2 * j] * k, baseline + step[i].at[2 * j + 1] * k);
+        switch (step[i].kind) {
+            case kCGPathElementMoveToPoint: [p moveToPoint:a[0]]; now = a[0]; break;
+            case kCGPathElementAddLineToPoint: [p lineToPoint:a[0]]; now = a[0]; break;
+            case kCGPathElementAddQuadCurveToPoint:
+                [p curveToPoint:a[1]
+                  controlPoint1:NSMakePoint(now.x + (a[0].x - now.x) * 2 / 3, now.y + (a[0].y - now.y) * 2 / 3)
+                  controlPoint2:NSMakePoint(a[1].x + (a[0].x - a[1].x) * 2 / 3, a[1].y + (a[0].y - a[1].y) * 2 / 3)];
+                now = a[1];
+                break;
+            case kCGPathElementAddCurveToPoint: [p curveToPoint:a[2] controlPoint1:a[0] controlPoint2:a[1]]; now = a[2]; break;
+            default: [p closePath];
+        }
+    }
+    return p;
 }
 
 // MARK: controls
 
-@interface PulpControl : NSView
+@interface BloodleafControl : NSView
 @property int key;
 @property(copy) NSString *label;
 - (int)shown;
 - (void)report:(int)value;
+- (void)refresh;  // the panel's: shows the new values everywhere
 @end
-@implementation PulpControl
+@implementation BloodleafControl
 - (instancetype)initWithFrame:(NSRect)f key:(int)key label:(NSString *)label {
     if ((self = [super initWithFrame:f])) {
         _key = key;
@@ -162,24 +184,41 @@ static void rule(CGFloat x, CGFloat y, CGFloat w) {
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (int)shown { return g_shown[self.key]; }
+- (void)refresh { self.needsDisplay = YES; }
 - (void)report:(int)value {
     g_shown[self.key] = value;
-    pulp_push(EV_SET + self.key, value);
-    self.superview.needsDisplay = YES;
-    for (NSView *v in self.superview.subviews) v.needsDisplay = YES;
+    bloodleaf_push(EV_SET + self.key, value);
+    if ([self.superview respondsToSelector:@selector(refresh)]) [(BloodleafControl *)self.superview refresh];
 }
 @end
 
-@interface PulpTile : PulpControl
+@interface BloodleafTile : BloodleafControl
 @property int look;
 @end
-@implementation PulpTile
+@implementation BloodleafTile
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     bool picked = self.shown == self.look;
     CGFloat w = NSWidth(self.bounds);
-    NSRect stone = NSMakeRect(3, 3, w - 6, 98);
-    NSRect r = NSInsetRect(stone, 4, 0);
+
+    // The chosen window gets a gable with gold leaves.
+    if (picked) {
+        CGFloat foot = GABLE + 48, peak = 10;
+        for (int i = 1; i <= 3; i++) {
+            CGFloat t = i / 4.0;
+            for (int side = -1; side <= 1; side += 2) {
+                [gold(1) set];
+                [leaf(w / 2 + side * (w / 2 - 1) * t, peak + (foot - peak) * t, side, 4.5) fill];
+            }
+        }
+        carve(polygon((CGFloat[]){w / 2, peak, w - 1, foot, w - 1, foot + 4, 1, foot + 4, 1, foot}, 5), 0.8);
+        finial(w / 2, peak + 2, 5);
+    }
+
+    NSRect frame = NSMakeRect(3, GABLE + 3, w - 6, 98);
+    [night() set];
+    [lancet(frame) fill];
+    NSRect r = NSInsetRect(frame, 4, 0);
     r.origin.y += 7;
     r.size.height -= 11;
     NSBezierPath *pane = lancet(r);
@@ -205,19 +244,32 @@ static void rule(CGFloat x, CGFloat y, CGFloat w) {
     [light fill];
     stroke(light, 1.6, night());
     [night() set];
-    [mark(NSMakeRect(mid - size * 0.19, eye - size * 0.34, size * 0.38, size * 0.66), false) fill];
+    [lozenge(mid, eye, size * 0.34, size * 0.6) fill];
+    // Cusps, the points of stone that give the arch its three lobes.
+    CGFloat spring = NSMinY(r) + NSWidth(r) * 0.9;
+    for (int side = -1; side <= 1; side += 2) {
+        CGFloat x = mid + side * NSWidth(r) / 2;
+        NSBezierPath *cusp = [NSBezierPath bezierPath];
+        [cusp moveToPoint:NSMakePoint(x, spring - 15)];
+        [cusp curveToPoint:NSMakePoint(x - side * 11, spring) controlPoint1:NSMakePoint(x - side, spring - 6) controlPoint2:NSMakePoint(x - side * 5, spring - 1)];
+        [cusp curveToPoint:NSMakePoint(x, spring + 13) controlPoint1:NSMakePoint(x - side * 5, spring + 1) controlPoint2:NSMakePoint(x - side, spring + 5)];
+        [cusp closePath];
+        [rgb(0x3A3850) set];
+        [cusp fill];
+        stroke(cusp, 1, bone(0.8));
+    }
     if (!picked) {
         [[night() colorWithAlphaComponent:0.58] set];
         NSRectFillUsingOperation(r, NSCompositingOperationSourceOver);
     }
     [NSGraphicsContext restoreGraphicsState];
 
-    stroke(pane, 1, bone(picked ? 0.9 : 0.35));
-    stroke(lancet(stone), picked ? 2 : 1, bone(picked ? 1 : 0.4));
-    text(self.label, script(14), bone(picked ? 1 : 0.72), NSMakeRect(-6, 105, w + 12, 20), NSTextAlignmentCenter);
+    stroke(pane, 1, picked ? gold(1) : bone(0.3));
+    stroke(lancet(frame), picked ? 2 : 1, picked ? gold(1) : bone(0.35));
+    text(self.label, script(14), bone(picked ? 1 : 0.75), NSMakeRect(-6, GABLE + 106, w + 12, 20), NSTextAlignmentCenter);
     if (picked) {
-        [bone(1) set];
-        [lozenge(w / 2, 131, 6, 7) fill];
+        [gold(1) set];
+        [lozenge(w / 2, GABLE + 132, 6, 7) fill];
     }
 }
 - (void)mouseDown:(NSEvent *)e { (void)e; [self report:self.look]; }
@@ -226,23 +278,27 @@ static void rule(CGFloat x, CGFloat y, CGFloat w) {
 - (BOOL)accessibilityPerformPress { [self report:self.look]; return YES; }
 @end
 
-@interface PulpSlider : PulpControl
+@interface BloodleafSlider : BloodleafControl
 @property int most;
 @end
-@implementation PulpSlider
+// Where a slider's track starts, after its label, and how long it is.
+enum { TRACK = 106, RUN = 150 };
+
+@implementation BloodleafSlider
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
-    CGFloat w = NSWidth(self.bounds), run = w - 14, at = 7 + run * self.shown / self.most, y = 31;
-    text(self.label, book(14), bone(1), NSMakeRect(0, 0, w - 34, 18), NSTextAlignmentLeft);
-    text([NSString stringWithFormat:@"%d", self.shown], book(13), bone(0.75),
-         NSMakeRect(w - 34, 0, 34, 18), NSTextAlignmentRight);
+    CGFloat w = NSWidth(self.bounds), y = NSHeight(self.bounds) / 2, end = TRACK + RUN;
+    CGFloat at = TRACK + 7 + (RUN - 14) * self.shown / self.most;
+    text(self.label, book(14), bone(1), NSMakeRect(0, 0, TRACK - 6, 2 * y), NSTextAlignmentLeft);
+    text([NSString stringWithFormat:@"%d%%", self.shown], book(13), bone(0.8),
+         NSMakeRect(end, 0, w - end, 2 * y), NSTextAlignmentRight);
     [bone(0.35) set];
-    NSRectFillUsingOperation(NSMakeRect(3, y - 0.5, w - 6, 1), NSCompositingOperationSourceOver);
-    [lozenge(w - 3, y, 5, 5) fill];
+    NSRectFillUsingOperation(NSMakeRect(TRACK + 3, y - 0.5, RUN - 6, 1), NSCompositingOperationSourceOver);
+    [lozenge(end - 3, y, 5, 5) fill];
     [bone(0.95) set];
-    NSRectFill(NSMakeRect(3, y - 1, MAX(0, at - 3), 2));
-    [lozenge(3, y, 5, 5) fill];
-    NSBezierPath *gem = lozenge(at, y, 13, 20);
+    NSRectFill(NSMakeRect(TRACK + 3, y - 1, at - TRACK - 3, 2));
+    [lozenge(TRACK + 3, y, 5, 5) fill];
+    NSBezierPath *gem = lozenge(at, y, 12, 19);
     stroke(gem, 5, night());
     [blood() set];
     [gem fill];
@@ -250,7 +306,7 @@ static void rule(CGFloat x, CGFloat y, CGFloat w) {
 }
 - (void)follow:(NSEvent *)e {
     CGFloat x = [self convertPoint:e.locationInWindow fromView:nil].x;
-    CGFloat part = (x - 7) / (NSWidth(self.bounds) - 14);
+    CGFloat part = (x - TRACK - 7) / (RUN - 14);
     int v = (int)lround(MAX(0, MIN(1, part)) * self.most);
     if (v != self.shown) [self report:v];
 }
@@ -268,9 +324,9 @@ static void rule(CGFloat x, CGFloat y, CGFloat w) {
 - (BOOL)accessibilityPerformDecrement { [self nudge:-5]; return YES; }
 @end
 
-@interface PulpSwitch : PulpControl
+@interface BloodleafSwitch : BloodleafControl
 @end
-@implementation PulpSwitch
+@implementation BloodleafSwitch
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     bool on = self.shown != 0;
@@ -301,9 +357,9 @@ static NSString *clock_text(int minute) {
 }
 
 // A schedule choice: a start time, or the look for that part of the day.
-@interface PulpPill : PulpControl
+@interface BloodleafPill : BloodleafControl
 @end
-@implementation PulpPill
+@implementation BloodleafPill
 - (bool)isTime { return self.key <= V_NIGHT_AT; }
 - (NSString *)choice { return self.isTime ? clock_text(self.shown) : LOOKS[self.shown & 3]; }
 - (void)drawRect:(NSRect)dirty {
@@ -340,11 +396,11 @@ static NSString *clock_text(int minute) {
 - (BOOL)accessibilityPerformPress { [self openMenu]; return YES; }
 @end
 
-// "Keep this look" during the trial, and "Quit Pulp". `key` is the code to send.
-@interface PulpButton : PulpControl
+// "Keep this look" during the trial, and "Quit". `key` is the code to send.
+@interface BloodleafButton : BloodleafControl
 @property bool strong;
 @end
-@implementation PulpButton
+@implementation BloodleafButton
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     NSBezierPath *edge = carved(NSInsetRect(self.bounds, 1, 1), 6);
@@ -353,90 +409,105 @@ static NSString *clock_text(int minute) {
     text(self.label, book(14), bone(1), self.bounds, NSTextAlignmentCenter);
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) pulp_push(self.key, 0);
+    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) bloodleaf_push(self.key, 0);
 }
 - (void)mouseDown:(NSEvent *)e { (void)e; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
-- (BOOL)accessibilityPerformPress { pulp_push(self.key, 0); return YES; }
+- (BOOL)accessibilityPerformPress { bloodleaf_push(self.key, 0); return YES; }
 @end
 
 // MARK: the panel
 
-@interface PulpPanelView : NSView
-@property(strong) PulpButton *keep;
+@interface BloodleafPanelView : NSView
+@property(strong) BloodleafButton *keep, *quit;
+@property CGFloat slidersTop, hoursTop, rowsTop;
 @end
-@implementation PulpPanelView
+@implementation BloodleafPanelView
 - (BOOL)isFlipped { return YES; }
 
 - (void)build {
-    CGFloat in = WIDTH - 2 * EDGE, y = PEAK + 103;
-    [self addSubview:[[PulpSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, PEAK + 35, 46, 24) key:V_ON label:@"Pulp"]];
+    CGFloat in = WIDTH - 2 * EDGE, y = PEAK + 88;
+    [self addSubview:[[BloodleafSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, PEAK + 34, 46, 24) key:V_ON label:@"Bloodleaf"]];
 
     CGFloat tile = (in - 3 * 10) / 4;
     for (int i = 0; i < 4; i++) {
-        PulpTile *t = [[PulpTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, 138)
+        BloodleafTile *t = [[BloodleafTile alloc] initWithFrame:NSMakeRect(EDGE + i * (tile + 10), y, tile, GABLE + 138)
                                                   key:V_LOOK label:LOOKS[i]];
         t.look = i;
         [self addSubview:t];
     }
-    y += 138 + 12;
+    y += GABLE + 138 + 16;
+    self.slidersTop = y;
+    y += 20;
 
     const struct { int key; NSString *name, *tip; int most; } sliders[] = {
-        {V_GRAIN, @"Grain", @"The speckle of an e-ink screen", 100},
-        {V_MATTE, @"Matte", @"Softens black to charcoal", 100},
-        {V_WARMTH, @"Warmth", @"How much of the look's color to use", 100},
-        {V_DRAIN, @"Drain color", @"100 is fully gray before the look's color is added", 100},
-        {V_DIM, @"Dim", @"Darkens the picture without touching the backlight", 40},
+        {V_GRAIN, @"Paper grain", @"How strong the speckle of e-ink paper is", 100},
+        {V_MATTE, @"Soften blacks", @"Fades pure black to charcoal, like printed ink", 100},
+        {V_DRAIN, @"Remove color", @"Takes the original color out of your screen. At 100% everything is gray before the tint goes on", 100},
+        {V_WARMTH, @"Tint strength", @"How strongly the chosen window's color stains the screen. At 0% it is plain gray paper", 100},
+        {V_DIM, @"Darken", @"Dims the picture without changing your display's brightness", 40},
     };
-    CGFloat half = (in - 20) / 2;
     for (int i = 0; i < 5; i++) {
-        bool wide = i == 4;
-        NSRect r = NSMakeRect(EDGE + (i % 2 && !wide ? half + 20 : 0), y + (i / 2) * 52, wide ? in : half, 42);
-        PulpSlider *s = [[PulpSlider alloc] initWithFrame:r key:sliders[i].key label:sliders[i].name];
+        BloodleafSlider *s = [[BloodleafSlider alloc] initWithFrame:NSMakeRect(EDGE, y, in, 28) key:sliders[i].key label:sliders[i].name];
         s.most = sliders[i].most;
         s.toolTip = sliders[i].tip;
         [self addSubview:s];
+        y += 31;
     }
-    y += 3 * 52 + 18;
-
-    PulpSwitch *shades = [[PulpSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SHADES label:@"16 shades of gray"];
-    shades.toolTip = @"Steps photos and gradients like an e-ink panel";
+    y += 2;
+    BloodleafSwitch *shades = [[BloodleafSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SHADES label:@"Limit to 16 shades, like e-ink"];
+    shades.toolTip = @"Photos and gradients turn into visible steps, as on a real e-ink screen";
     [self addSubview:shades];
+    y += 46;
+
+    self.hoursTop = y;
+    y += 20;
+    [self addSubview:[[BloodleafSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SCHEDULED label:@"Change look by time of day"]];
     y += 34;
-    [self addSubview:[[PulpSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SCHEDULED label:@"Change through the day"]];
-    y += 34;
-    NSString *parts[] = {@"Day", @"Evening", @"Night"};
+    self.rowsTop = y;
     for (int i = 0; i < 3; i++) {
-        [self addSubview:[[PulpPill alloc] initWithFrame:NSMakeRect(EDGE + 78, y, 102, 26) key:V_DAY_AT + i
-                                                  label:[parts[i] stringByAppendingString:@" starts"]]];
-        [self addSubview:[[PulpPill alloc] initWithFrame:NSMakeRect(EDGE + 188, y, in - 188, 26) key:V_DAY_LOOK + i
-                                                  label:[parts[i] stringByAppendingString:@" look"]]];
+        [self addSubview:[[BloodleafPill alloc] initWithFrame:NSMakeRect(EDGE + 78, y, 102, 26) key:V_DAY_AT + i
+                                                  label:[HOURS[i] stringByAppendingString:@" starts at"]]];
+        [self addSubview:[[BloodleafPill alloc] initWithFrame:NSMakeRect(EDGE + 188, y, in - 188, 26) key:V_DAY_LOOK + i
+                                                  label:[HOURS[i] stringByAppendingString:@" look"]]];
         y += 32;
     }
-    y += 14;
-    self.keep = [[PulpButton alloc] initWithFrame:NSMakeRect(EDGE, y, in - 108, 32) key:EV_KEEP label:@"Keep this look"];
+    self.keep = [[BloodleafButton alloc] initWithFrame:NSMakeRect(EDGE, 0, in - 84, 32) key:EV_KEEP label:@"Keep this look"];
     self.keep.strong = true;
     [self addSubview:self.keep];
-    [self addSubview:[[PulpButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 98, y, 98, 32) key:EV_QUIT label:@"Quit Pulp"]];
-    [self setFrameSize:NSMakeSize(WIDTH, y + 32 + 28)];
+    self.quit = [[BloodleafButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 74, 0, 74, 32) key:EV_QUIT label:@"Quit"];
+    [self addSubview:self.quit];
+    [self fit];
 }
 
-// The card: a carved slab that rises to an ogee point under the menu bar icon.
+// The schedule's times only take up room while the schedule is on.
+- (void)fit {
+    bool open = g_shown[V_SCHEDULED] != 0;
+    CGFloat y = self.rowsTop + (open ? 3 * 32 : 0) + 12, height = y + 32 + 24;
+    for (NSView *v in self.subviews) if ([v isKindOfClass:BloodleafPill.class]) v.hidden = !open;
+    [self.keep setFrameOrigin:NSMakePoint(NSMinX(self.keep.frame), y)];
+    [self.quit setFrameOrigin:NSMakePoint(NSMinX(self.quit.frame), y)];
+    if (height == NSHeight(self.frame)) return;
+    if (!g_window || self.window != g_window) { [self setFrameSize:NSMakeSize(WIDTH, height)]; return; }
+    NSRect f = g_window.frame;
+    [g_window setFrame:NSMakeRect(NSMinX(f), NSMaxY(f) - height, WIDTH, height) display:YES];
+    [g_window invalidateShadow];
+}
+
+// The card: a slab that rises to a point under the menu bar icon.
 - (NSBezierPath *)card {
     CGFloat w = WIDTH, h = NSHeight(self.bounds), x = g_peak, c = 9;
     NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(x, 0)];
-    [p curveToPoint:NSMakePoint(x + 30, PEAK) controlPoint1:NSMakePoint(x + 3, 10) controlPoint2:NSMakePoint(x + 12, PEAK)];
-    [p lineToPoint:NSMakePoint(w - c, PEAK)];
-    [p lineToPoint:NSMakePoint(w, PEAK + c)];
-    [p lineToPoint:NSMakePoint(w, h - c)];
-    [p lineToPoint:NSMakePoint(w - c, h)];
-    [p lineToPoint:NSMakePoint(c, h)];
-    [p lineToPoint:NSMakePoint(0, h - c)];
-    [p lineToPoint:NSMakePoint(0, PEAK + c)];
-    [p lineToPoint:NSMakePoint(c, PEAK)];
-    [p lineToPoint:NSMakePoint(x - 30, PEAK)];
-    [p curveToPoint:NSMakePoint(x, 0) controlPoint1:NSMakePoint(x - 12, PEAK) controlPoint2:NSMakePoint(x - 3, 10)];
+    [p moveToPoint:NSMakePoint(x, 9)];
+    [p curveToPoint:NSMakePoint(x + 34, PEAK) controlPoint1:NSMakePoint(x + 3, 16) controlPoint2:NSMakePoint(x + 16, PEAK)];
+    [p lineToPoint:NSMakePoint(w - 4, PEAK)];
+    [p lineToPoint:NSMakePoint(w - 4, h - c)];
+    [p lineToPoint:NSMakePoint(w - 4 - c, h)];
+    [p lineToPoint:NSMakePoint(4 + c, h)];
+    [p lineToPoint:NSMakePoint(4, h - c)];
+    [p lineToPoint:NSMakePoint(4, PEAK)];
+    [p lineToPoint:NSMakePoint(x - 34, PEAK)];
+    [p curveToPoint:NSMakePoint(x, 9) controlPoint1:NSMakePoint(x - 16, PEAK) controlPoint2:NSMakePoint(x - 3, 16)];
     [p closePath];
     return p;
 }
@@ -446,38 +517,34 @@ static NSString *clock_text(int minute) {
     NSBezierPath *card = [self card];
     [night() set];
     [card fill];
-    [[[NSGradient alloc] initWithStartingColor:rgb(0x35101A) endingColor:night()]
+    [[[NSGradient alloc] initWithStartingColor:rgb(0x281A3E) endingColor:night()]
         drawInBezierPath:card relativeCenterPosition:NSMakePoint(0, -0.55)];
-    stroke(card, 1.5, bone(0.55));
-    NSRect inner = NSMakeRect(9.5, PEAK + 9.5, WIDTH - 19, NSHeight(self.bounds) - PEAK - 19);
-    stroke(carved(inner, 12), 1, bone(0.4));
-    [bone(0.7) set];
-    for (int i = 0; i < 4; i++) {
-        [lozenge(i & 1 ? NSMaxX(inner) - 2.5 : NSMinX(inner) + 2.5, i & 2 ? NSMaxY(inner) - 2.5 : NSMinY(inner) + 2.5, 5, 5) fill];
-    }
+    stroke(card, 1.5, gold(0.75));
+    finial(g_peak, 11, 4.5);
 
-    NSBezierPath *m = mark(NSMakeRect(EDGE + 8, PEAK + 23, 29, 48), true);
-    if (g_shown[V_ON]) { [blood() set]; [m fill]; }
-    stroke(m, 1.3, bone(1));
-    text(@"Pulp", script(44), bone(1), NSMakeRect(60, PEAK + 11, WIDTH - 120, 52), NSTextAlignmentCenter);
-    text(@"\u2303\u2325\u2318P for true color", slant(13), bone(0.78), NSMakeRect(60, PEAK + 66, WIDTH - 120, 18), NSTextAlignmentCenter);
-    rule(EDGE, PEAK + 93, WIDTH - 2 * EDGE);
+    draw_logo(NSMakeRect(EDGE, PEAK + 17, 41, 58), g_shown[V_ON]);
+    // The title, its first letter in red as a scribe would have it.
+    CGFloat size = 47, left = EDGE + 54, line = PEAK + 59;
+    NSBezierPath *initial = title(TITLE_INITIAL, sizeof TITLE_INITIAL / sizeof *TITLE_INITIAL, left, line, size);
+    stroke(initial, 2, bone(1));
+    [blood() set];
+    [initial fill];
+    [bone(1) set];
+    [title(TITLE_REST, sizeof TITLE_REST / sizeof *TITLE_REST, left, line, size) fill];
 
-    NSString *parts[] = {@"Day", @"Evening", @"Night"};
-    for (NSView *v in self.subviews) {
-        int key = [v isKindOfClass:PulpControl.class] ? ((PulpControl *)v).key : -1;
-        if ([v isKindOfClass:PulpPill.class] && key <= V_NIGHT_AT) {
-            text(parts[key - V_DAY_AT], slant(15), bone(g_shown[V_SCHEDULED] ? 0.9 : 0.5),
-                 NSMakeRect(EDGE, NSMinY(v.frame), 74, 26), NSTextAlignmentLeft);
-        }
-        if ([v isKindOfClass:PulpSwitch.class] && key == V_SHADES) rule(EDGE, NSMinY(v.frame) - 13, WIDTH - 2 * EDGE);
+    CGFloat in = WIDTH - 2 * EDGE;
+    heading(@"Alchemy", EDGE, self.slidersTop, in);
+    heading(@"Book of Hours", EDGE, self.hoursTop, in);
+    for (int i = 0; g_shown[V_SCHEDULED] && i < 3; i++) {
+        text(HOURS[i], book(14), bone(1), NSMakeRect(EDGE, self.rowsTop + i * 32, 74, 26), NSTextAlignmentLeft);
     }
     if (!g_shown[V_TRIAL]) {
-        text(@"\u2303\u2325\u2318. to quit", slant(13), bone(0.78), self.keep.frame, NSTextAlignmentLeft);
+        text(@"\u2303\u2325\u2318P turns it on or off", slant(13), bone(0.8), self.keep.frame, NSTextAlignmentLeft);
     }
 }
 
 - (void)refresh {
+    [self fit];
     self.keep.hidden = g_shown[V_TRIAL] == 0;
     self.keep.label = [NSString stringWithFormat:@"Keep this look (%d)", g_shown[V_TRIAL]];
     self.needsDisplay = YES;
@@ -485,32 +552,32 @@ static NSString *clock_text(int minute) {
 }
 @end
 
-NSView *pulp_panel_view(void) {
+NSView *bloodleaf_panel_view(void) {
     if (!g_content) {
-        PulpPanelView *v = [[PulpPanelView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, 100)];
+        BloodleafPanelView *v = [[BloodleafPanelView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, 100)];
         [v build];
         g_content = v;
     }
     return g_content;
 }
 
-@interface PulpWindow : NSPanel
+@interface BloodleafWindow : NSPanel
 @end
-@implementation PulpWindow
+@implementation BloodleafWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (void)cancelOperation:(id)sender { (void)sender; [self orderOut:nil]; }
 - (void)keyDown:(NSEvent *)e { if (e.keyCode == 53) [self orderOut:nil]; else [super keyDown:e]; }
 @end
 
-@interface PulpMenu : NSObject
+@interface BloodleafMenu : NSObject
 @end
-@implementation PulpMenu
+@implementation BloodleafMenu
 - (void)clicked:(id)sender {
     (void)sender;
     if (g_window.visible) { [g_window orderOut:nil]; return; }
-    NSView *view = pulp_panel_view();
+    NSView *view = bloodleaf_panel_view();
     if (!g_window) {
-        g_window = [[PulpWindow alloc] initWithContentRect:view.frame
+        g_window = [[BloodleafWindow alloc] initWithContentRect:view.frame
                                                  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                    backing:NSBackingStoreBuffered defer:NO];
         g_window.releasedWhenClosed = NO;
@@ -526,9 +593,9 @@ NSView *pulp_panel_view(void) {
     NSWindow *bar = g_item.button.window;
     NSRect b = bar.frame, room = (bar.screen ?: NSScreen.mainScreen).visibleFrame;
     CGFloat x = MIN(MAX(NSMidX(b) - WIDTH / 2.0, NSMinX(room) + 8), NSMaxX(room) - WIDTH - 8);
-    g_peak = MIN(MAX(NSMidX(b) - x, 42), WIDTH - 42);
+    g_peak = MIN(MAX(NSMidX(b) - x, 48), WIDTH - 48);
+    [(BloodleafPanelView *)view refresh];
     [g_window setFrameTopLeftPoint:NSMakePoint(x, NSMinY(b) - 1)];
-    [(PulpPanelView *)view refresh];
     [g_window makeKeyAndOrderFront:nil];
     [g_window invalidateShadow];
 }
@@ -538,28 +605,20 @@ static NSImage *bar_icon(void) {
     bool on = g_shown[V_ON];
     NSImage *i = [NSImage imageWithSize:NSMakeSize(18, 20) flipped:YES drawingHandler:^BOOL(NSRect r) {
         (void)r;
-        [NSColor.blackColor set];
-        if (on) {
-            [mark(NSMakeRect(3, 1, 12, 18), true) fill];
-        } else {
-            NSBezierPath *p = mark(NSMakeRect(3.75, 2, 10.5, 16.5), false);
-            p.lineWidth = 1.2;
-            [p stroke];
-            [lozenge(9, 12.3, 3.2, 4.4) fill];
-        }
+        draw_bar_logo(on);
         return YES;
     }];
     i.template = YES;
     return i;
 }
 
-void pulp_menu_open(void) {
-    static PulpMenu *menu;
-    menu = [PulpMenu new];
+void bloodleaf_menu_open(void) {
+    static BloodleafMenu *menu;
+    menu = [BloodleafMenu new];
     g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     g_item.button.image = bar_icon();
-    g_item.button.toolTip = @"Pulp";
-    g_item.button.accessibilityLabel = @"Pulp";
+    g_item.button.toolTip = @"Bloodleaf";
+    g_item.button.accessibilityLabel = @"Bloodleaf";
     g_item.button.target = menu;
     g_item.button.action = @selector(clicked:);
     [g_item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
@@ -567,12 +626,12 @@ void pulp_menu_open(void) {
                                            handler:^(NSEvent *e) { (void)e; [g_window orderOut:nil]; }];
 }
 
-void pulp_sync(const int32_t *values, size_t n) {
+void bloodleaf_sync(const int32_t *values, size_t n) {
     @autoreleasepool {
         if (n != V_COUNT) return;
         bool icon = g_shown[V_ON] != values[V_ON];
         memcpy(g_shown, values, sizeof g_shown);
         if (icon) g_item.button.image = bar_icon();
-        if (g_window.visible) [(PulpPanelView *)g_content refresh];
+        if (g_window.visible) [(BloodleafPanelView *)g_content refresh];
     }
 }

@@ -1,4 +1,4 @@
-namespace pulp
+namespace bloodleaf
 
 @derive(Copy, Eq, Show)
 pub enum Outcome { Stopped, TimedOut, AlreadyRunning, Failed }
@@ -13,7 +13,7 @@ priv fn stop_path(dir: str) -> str { std.path.join(dir, "stop") }
 
 priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
 
-/// Undoes everything. Nothing Pulp does outlives its process, so there's no saved state to lose.
+/// Undoes everything. Nothing Bloodleaf does outlives its process, so there's no saved state to lose.
 priv fn restore_all() needs { Screen } {
     Screen.uncover()
     Screen.restore_color()
@@ -35,7 +35,7 @@ priv fn apply(want: Settings, shown: Settings, base: Vec<Table>, fresh: bool) ->
     }
     if first || want.drain != shown.drain || want.grain != shown.grain {
         if !Screen.cover(want.drain, want.grain) {
-            say("pulp: couldn't drain the color or show the grain")
+            say("bloodleaf: couldn't drain the color or show the grain")
             return false
         }
     }
@@ -49,7 +49,7 @@ priv fn minute_now() -> u64 needs { std.sys.Clock } {
 }
 
 priv fn save_quietly(dir: str, s: Settings) needs { std.sys.Fs, std.sys.Stdio } {
-    save_settings(dir, s) catch { std.sys.IoError { .. } => say("pulp: couldn't save the settings") }
+    save_settings(dir, s) catch { std.sys.IoError { .. } => say("bloodleaf: couldn't save the settings") }
 }
 
 priv fn stop_asked(dir: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(stop_path(dir)) ?? false }
@@ -70,14 +70,14 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
     std.sys.Fs.remove_tree(stop_path(dir))?
 
     if !Screen.open() {
-        say("pulp: a shortcut is already used by another app, so nothing was changed")
+        say("bloodleaf: a shortcut is already used by another app, so nothing was changed")
         return .Failed
     }
     std.sys.write_text(pid_path(dir), "${std.os.current_pid()}")?
     defer restore_all()
     let side = Screen.tile_side()
     if !Screen.load_grain(grain_tile(side), side) {
-        say("pulp: couldn't make the grain")
+        say("bloodleaf: couldn't make the grain")
         return .Failed
     }
 
@@ -94,7 +94,7 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
         // The guard goes up before the screen changes and comes down after.
         if s.on_trial() && !guarded { Screen.deadman(DEADMAN_SECONDS) }
         if !apply(s.set, shown, base, fresh) {
-            say("pulp: couldn't change the display colors")
+            say("bloodleaf: couldn't change the display colors")
             out = .Failed
             break
         }
@@ -133,7 +133,7 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
     out
 }
 
-/// Stops a running Pulp if there is one, by force if it won't answer, then undoes its changes.
+/// Stops a running Bloodleaf if there is one, by force if it won't answer, then undoes its changes.
 pub fn reset(dir: str) -> bool needs { Screen, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(dir)?
     let fd = std.sys.Fs.open(lock_path(dir), .ReadWriteCreate)?
@@ -156,14 +156,14 @@ pub fn reset(dir: str) -> bool needs { Screen, std.sys.Fs, std.sys.Clock, std.sy
             let cmd = std.sys.command("/bin/kill")
             cmd.args = ["-9", "$pid"]
             let _ = std.sys.Process.run(cmd) catch {
-                std.sys.IoError { .. } | std.sys.Nonzero { .. } => { say("pulp: couldn't end the stuck process"); return false }
+                std.sys.IoError { .. } | std.sys.Nonzero { .. } => { say("bloodleaf: couldn't end the stuck process"); return false }
             }
             std.sys.Clock.sleep(std.time.millis(300))
             held = take_lock(fd)
         }
     }
     if !held {
-        say("pulp: another copy is still running. Quit it in Activity Monitor, then run reset again.")
+        say("bloodleaf: another copy is still running. Quit it in Activity Monitor, then run reset again.")
         return false
     }
     std.sys.Fs.remove_tree(stop_path(dir))?

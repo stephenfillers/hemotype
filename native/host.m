@@ -1,6 +1,6 @@
-// The parts of Pulp that need AppKit: the sheet over the screen (gray and grain) and the shortcuts.
+// The parts of Bloodleaf that need AppKit: the sheet over the screen (gray and grain) and the shortcuts.
 // All decisions are made in Blood; this file only does as it's told. Main thread only.
-#import "pulp.h"
+#import "bloodleaf.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #include <signal.h>
@@ -12,10 +12,10 @@ static volatile sig_atomic_t g_stop;
 static Report g_queue[64];
 static uint32_t g_head, g_tail;
 static int32_t g_value;
-static NSMutableArray<NSPanel *> *g_panels;  // one PulpSheet per display
+static NSMutableArray<NSPanel *> *g_panels;  // one BloodleafSheet per display
 static NSColor *g_pattern;
 
-void pulp_push(int32_t code, int32_t value) {
+void bloodleaf_push(int32_t code, int32_t value) {
     // A slider reports many values in a row; only the newest matters.
     if (g_tail != g_head && code >= EV_SET && g_queue[(g_tail - 1) % 64].code == code) {
         g_queue[(g_tail - 1) % 64].value = value;
@@ -32,14 +32,14 @@ static OSStatus on_hotkey(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof key,
                           NULL, &key) == noErr) {
         // The low byte is the code and the rest is its value.
-        pulp_push((int32_t)(key.id & 0xff), (int32_t)(key.id >> 8));
+        bloodleaf_push((int32_t)(key.id & 0xff), (int32_t)(key.id >> 8));
     }
     return noErr;
 }
 
-@interface PulpGrainView : NSView
+@interface BloodleafGrainView : NSView
 @end
-@implementation PulpGrainView
+@implementation BloodleafGrainView
 - (void)drawRect:(NSRect)dirty {
     [g_pattern set];
     NSRectFillUsingOperation(dirty, NSCompositingOperationSourceOver);
@@ -65,19 +65,19 @@ static CALayer *backdrop_layer(void) {
     if (!backdrop) return nil;
     CALayer *layer = [backdrop layer];
     [layer setValue:@YES forKey:@"windowServerAware"];
-    [layer setValue:@"pulp" forKey:@"groupName"];
+    [layer setValue:@"bloodleaf" forKey:@"groupName"];
     [layer setValue:@1 forKey:@"scale"];
     return layer;
 }
 
-@interface PulpSheet : NSPanel
+@interface BloodleafSheet : NSPanel
 @property(strong) NSView *under, *grain;
 @end
-@implementation PulpSheet
+@implementation BloodleafSheet
 @end
 
-static PulpSheet *make_sheet(NSRect frame) {
-    PulpSheet *p = [[PulpSheet alloc]
+static BloodleafSheet *make_sheet(NSRect frame) {
+    BloodleafSheet *p = [[BloodleafSheet alloc]
         initWithContentRect:frame
                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                     backing:NSBackingStoreBuffered
@@ -104,14 +104,14 @@ static PulpSheet *make_sheet(NSRect frame) {
         p.under.wantsLayer = YES;
         [content addSubview:p.under];
     }
-    p.grain = [[PulpGrainView alloc] initWithFrame:inside];
+    p.grain = [[BloodleafGrainView alloc] initWithFrame:inside];
     [content addSubview:p.grain];
     p.contentView = content;
     [p setFrame:frame display:YES];
     return p;
 }
 
-static bool adjust_sheet(PulpSheet *p, uint32_t drain, uint32_t grain) {
+static bool adjust_sheet(BloodleafSheet *p, uint32_t drain, uint32_t grain) {
     @try {
         if (drain > 0) {
             id f = drain_filter(1.0 - MIN(drain, 100u) / 100.0);
@@ -133,7 +133,7 @@ static void close_panels(void) {
     [g_panels removeAllObjects];
 }
 
-bool pulp_open(void) {
+bool bloodleaf_open(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -149,11 +149,11 @@ bool pulp_open(void) {
         [NSNotificationCenter.defaultCenter
             addObserverForName:NSApplicationDidChangeScreenParametersNotification
                         object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { (void)n; pulp_push(EV_DISPLAYS, 0); }];
+                    usingBlock:^(NSNotification *n) { (void)n; bloodleaf_push(EV_DISPLAYS, 0); }];
         [NSWorkspace.sharedWorkspace.notificationCenter
             addObserverForName:NSWorkspaceDidWakeNotification
                         object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { (void)n; pulp_push(EV_DISPLAYS, 0); }];
+                    usingBlock:^(NSNotification *n) { (void)n; bloodleaf_push(EV_DISPLAYS, 0); }];
 
         EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
         if (InstallApplicationEventHandler(on_hotkey, 1, &spec, NULL, NULL) != noErr) return false;
@@ -165,16 +165,16 @@ bool pulp_open(void) {
         bool ok = true;
         for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) {
             EventHotKeyRef ref;
-            EventHotKeyID key = {.signature = 'pulp', .id = keys[i].code | keys[i].value << 8};
+            EventHotKeyID key = {.signature = 'blef', .id = keys[i].code | keys[i].value << 8};
             ok &= RegisterEventHotKey(keys[i].key, controlKey | optionKey | cmdKey, key,
                                       GetApplicationEventTarget(), 0, &ref) == noErr;
         }
-        if (ok) pulp_menu_open();
+        if (ok) bloodleaf_menu_open();
         return ok;
     }
 }
 
-int32_t pulp_poll(uint32_t ms) {
+int32_t bloodleaf_poll(uint32_t ms) {
     @autoreleasepool {
         if (g_stop) return EV_QUIT;
         if (g_head == g_tail) {
@@ -194,12 +194,12 @@ int32_t pulp_poll(uint32_t ms) {
     }
 }
 
-// The value that came with the code pulp_poll last returned.
-int32_t pulp_value(void) { return g_value; }
+// The value that came with the code bloodleaf_poll last returned.
+int32_t bloodleaf_value(void) { return g_value; }
 
 // SIGALRM's default action ends the process, which works even if the event loop is stuck.
 // macOS then drops the overlay and the colour tables by itself.
-void pulp_deadman(uint32_t seconds) { alarm(seconds); }
+void bloodleaf_deadman(uint32_t seconds) { alarm(seconds); }
 
 static NSColor *grain_pattern(const uint8_t *rgba, uint32_t side) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
@@ -215,7 +215,7 @@ static NSColor *grain_pattern(const uint8_t *rgba, uint32_t side) {
     return [NSColor colorWithPatternImage:image];
 }
 
-bool pulp_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
+bool bloodleaf_load_grain(const uint8_t *rgba, size_t len, uint32_t side) {
     @autoreleasepool {
         if (side == 0 || len != (size_t)side * side * 4) return false;
         g_pattern = grain_pattern(rgba, side);
@@ -232,7 +232,7 @@ static bool sheets_fit(void) {
     return true;
 }
 
-bool pulp_cover(uint32_t drain, uint32_t grain) {
+bool bloodleaf_cover(uint32_t drain, uint32_t grain) {
     @autoreleasepool {
         if (!g_panels || !g_pattern) return false;
         // Sheets that still fit are adjusted in place: taking them down would flash color.
@@ -241,11 +241,11 @@ bool pulp_cover(uint32_t drain, uint32_t grain) {
             for (NSScreen *screen in NSScreen.screens) [g_panels addObject:make_sheet(screen.frame)];
         }
         for (NSPanel *p in g_panels) {
-            if (!adjust_sheet((PulpSheet *)p, drain, grain)) { close_panels(); return false; }
+            if (!adjust_sheet((BloodleafSheet *)p, drain, grain)) { close_panels(); return false; }
             [p orderFrontRegardless];
         }
         return g_panels.count > 0;
     }
 }
 
-void pulp_uncover(void) { @autoreleasepool { close_panels(); } }
+void bloodleaf_uncover(void) { @autoreleasepool { close_panels(); } }

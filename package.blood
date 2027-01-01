@@ -1,11 +1,11 @@
-/// Pulp: a paper-like screen for macOS.
+/// Bloodleaf: a paper-like screen for macOS.
 Package {
-    name: "pulp"
+    name: "bloodleaf"
     version: "0.1.0"
-    entry: "pulp.main"
+    entry: "bloodleaf.main"
     ffi: Ffi {
         symbols: [
-            "pulp_*",
+            "bloodleaf_*",
             "CGGetActiveDisplayList",
             "CGDisplayGammaTableCapacity",
             "CGGetDisplayTransferByTable",
@@ -13,7 +13,7 @@ Package {
             "CGDisplayRestoreColorSyncSettings",
         ]
         macos: Link {
-            c_sources: ["native/host.m", "native/panel.m"]
+            c_sources: ["native/host.m", "native/panel.m", "native/logo.m"]
             include_dirs: ["native"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
             frameworks: ["AppKit", "Carbon", "CoreGraphics", "QuartzCore"]

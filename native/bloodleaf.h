@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Codes returned by pulp_poll. `event_of` in screen.blood reads them.
+// Codes returned by bloodleaf_poll. `event_of` in screen.blood reads them.
 enum { EV_NONE, EV_TOGGLE, EV_KEEP, EV_QUIT, EV_DISPLAYS, EV_PICK, EV_SHADES, EV_SET = 100 };
 
 // What the panel shows, in the order of `Key` in settings.blood. EV_SET + one of these sets it.
@@ -14,7 +14,7 @@ enum {
     V_TRIAL, V_COUNT
 };
 
-void pulp_push(int32_t code, int32_t value);
+void bloodleaf_push(int32_t code, int32_t value);
 
-void pulp_menu_open(void);
-NSView *pulp_panel_view(void);
+void bloodleaf_menu_open(void);
+NSView *bloodleaf_panel_view(void);
