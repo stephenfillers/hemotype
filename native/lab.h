@@ -29,7 +29,11 @@ void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright);
 void lab_recess(NSRect r, CGFloat radius);
 // The drawer's body, with the plate for the label at `plate`.
 void lab_drawer(NSRect r, NSRect plate);
-// The hairline around the panel, drawn last.
-void lab_rim(NSBezierPath *card);
+// The wall of a well cut into the drawer, over what lies in it.
+void lab_well(NSRect r, CGFloat radius);
+// The panel is a thick slab: its beveled edge, drawn over everything in it.
+void lab_bevel(NSRect r, CGFloat radius);
+// The base that the drawer runs on and the panel is fixed over.
+void lab_base(NSRect r, CGFloat radius);
 // A card behind a group of settings.
 void lab_group(CGFloat width, CGFloat top, CGFloat bottom);

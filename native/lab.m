@@ -148,11 +148,53 @@ void lab_drawer(NSRect r, NSRect plate) {
     fill(NSInsetRect(plate, 0.75, 0.75), 8.5, rgb(0x0F1113));
 }
 
-void lab_rim(NSBezierPath *card) {
+void lab_well(NSRect r, CGFloat radius) {
+    NSBezierPath *hole = round_rect(r, radius), *around = [NSBezierPath bezierPathWithRect:NSInsetRect(r, -30, -30)];
+    [around appendBezierPath:hole];
+    around.windingRule = NSWindingRuleEvenOdd;
     [NSGraphicsContext saveGraphicsState];
-    [card addClip];
-    card.lineWidth = 1.6;
-    [lab_ink(0.16) set];
-    [card stroke];
+    [hole addClip];
+    NSShadow *s = [NSShadow new];
+    s.shadowBlurRadius = 11;
+    s.shadowOffset = NSMakeSize(0, -4);
+    s.shadowColor = [NSColor colorWithWhite:0 alpha:0.95];
+    [s set];
+    [NSColor.blackColor set];
+    [around fill];
     [NSGraphicsContext restoreGraphicsState];
+    // The lip around it: dark above, and catching the light below.
+    [NSGraphicsContext saveGraphicsState];
+    NSBezierPath *lip = round_rect(NSInsetRect(r, 0.5, 0.5), radius - 0.5);
+    [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMinX(r), NSMaxY(r) - 2, NSWidth(r), 2)] addClip];
+    [lab_ink(0.30) set];
+    [lip stroke];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+void lab_bevel(NSRect r, CGFloat radius) {
+    const CGFloat wide = 3.5;
+    NSBezierPath *ring = round_rect(r, radius), *face = round_rect(NSInsetRect(r, wide, wide), radius - wide);
+    [ring appendBezierPath:face];
+    ring.windingRule = NSWindingRuleEvenOdd;
+    NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:rgb(0x7B8086), 0.0, rgb(0x474B50), 0.03, rgb(0x34373B), 0.5, rgb(0x1D1F22), 0.97, rgb(0x141517), 1.0, nil];
+    [g drawInBezierPath:ring angle:90];
+    face.lineWidth = 1;
+    [[NSColor colorWithWhite:0 alpha:0.6] set];
+    [face stroke];
+    NSBezierPath *edge = round_rect(NSInsetRect(r, 0.25, 0.25), radius - 0.25);
+    edge.lineWidth = 0.5;
+    [lab_ink(0.28) set];
+    [edge stroke];
+}
+
+void lab_base(NSRect r, CGFloat radius) {
+    NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:rgb(0x5A5F65), 0.0, rgb(0x3A3E43), 0.04, rgb(0x2C2F33), 0.9, rgb(0x191B1D), 1.0, nil];
+    [g drawInBezierPath:round_rect(r, radius) angle:90];
+    NSBezierPath *edge = round_rect(NSInsetRect(r, 0.5, 0.5), radius - 0.5);
+    [[NSColor colorWithWhite:0 alpha:0.6] set];
+    [edge stroke];
+    edge = round_rect(NSInsetRect(r, 1.25, 1.25), radius - 1.25);
+    edge.lineWidth = 0.5;
+    [lab_ink(0.22) set];
+    [edge stroke];
 }
