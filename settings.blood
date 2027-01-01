@@ -65,6 +65,8 @@ pub struct Settings {
     pub dot: u64 = 3
     pub strength: u64 = 60
     pub shelf: Shelf = Shelf {}
+    /// Whether screenshots and recordings show what Hemotype does to the screen.
+    pub filmed: bool = false
     pub scheduled: bool = false
     pub day: Slot = Slot { minute: 420, mode: Mode.Saline }
     pub evening: Slot = Slot { minute: 1080, mode: Mode.Plasma }
@@ -75,7 +77,7 @@ pub struct Settings {
 
 /// One thing on the panel. The order matches `V_*` in `native/hemotype.h`.
 @derive(Copy, Eq, Show)
-pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength, Shelf1, Shelf2, Shelf3, Shelf4 }
+pub enum Key { On, Look, Grain, Matte, Warmth, Drain, Dim, Shades, Scheduled, DayAt, EveningAt, NightAt, DayLook, EveningLook, NightLook, Dither, Dot, Strength, Shelf1, Shelf2, Shelf3, Shelf4, Filmed }
 
 pub const DAY_MINUTES: u64 = 1440
 
@@ -129,6 +131,7 @@ pub fn Settings.set(mut s: Settings, k: Key, v: u64) {
         .Shelf2 => s.shelf.put(1, Mode.at(v))
         .Shelf3 => s.shelf.put(2, Mode.at(v))
         .Shelf4 => s.shelf.put(3, Mode.at(v))
+        .Filmed => s.filmed = v != 0
     }
     s = s.safe()
 }
@@ -155,12 +158,13 @@ pub fn Settings.slot_at(s: Settings, minute: u64) -> Slot {
 pub fn Settings.numbers(s: Settings, trial: u64) -> Vec<i32> {
     let on: u64 = if s.on { 1 } else { 0 }
     let shades: u64 = if s.shades { s.levels } else { 0 }
+    let filmed: u64 = if s.filmed { 1 } else { 0 }
     let scheduled: u64 = if s.scheduled { 1 } else { 0 }
     let all: Vec<u64> = [
         on, s.mode.index(), s.grain, s.matte, s.warmth, s.drain, s.dim, shades, scheduled,
         s.day.minute, s.evening.minute, s.night.minute,
         s.day.mode.index(), s.evening.mode.index(), s.night.mode.index(), s.dither.index(), s.dot, s.strength,
-        s.shelf.first.index(), s.shelf.second.index(), s.shelf.third.index(), s.shelf.fourth.index(), trial,
+        s.shelf.first.index(), s.shelf.second.index(), s.shelf.third.index(), s.shelf.fourth.index(), filmed, trial,
     ]
     for i in 0..MODES { all.push(blue_cut(s, Mode.at(i))) }
     [x.to_i32() for x in all]

@@ -65,6 +65,11 @@ Right-click the icon in the menu bar, or the panel, for a menu with the shortcut
 start with ⌃⌥⌘: `P` turns it on or off, `1` to `4` pick a vial from the shelf, `S` limits the shades
 of gray or stops limiting them, `Return` keeps a look that is on trial, and `.` quits.
 
+## Screenshots and recordings
+
+Screenshots, recordings and shared screens keep the normal colors, so nobody else sees what Hemotype does to
+your screen. To have them show it, choose **Show in Screenshots and Recordings** from the right-click menu.
+
 ## Undoing things
 
 Everything Hemotype does ends with its process: quitting, crashing or restarting the Mac all bring the

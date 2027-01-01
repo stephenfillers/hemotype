@@ -272,10 +272,10 @@ test "codes from the panel become events" {
     assert event_of(116, 2) == Event.Set { key: .Dot, value: 2 }
     assert event_of(117, 2) == Event.Set { key: .Strength, value: 2 }
     assert event_of(118, 2) == Event.Set { key: .Shelf1, value: 2 } && event_of(121, 2) == Event.Set { key: .Shelf4, value: 2 }
-    assert event_of(122, 2) == Event.Tick
+    assert event_of(123, 2) == Event.Tick
     assert event_of(5, 3) == Event.Pick { place: 3 }
     assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
-    assert Settings {}.numbers(0).len() == 35
+    assert Settings {}.numbers(0).len() == 36
 }
 
 test "every combination stays readable" (seed: u64, mut t: std.Tape) {
@@ -516,4 +516,20 @@ test "blue light: red cuts nearly all of it, blue hardly any" {
     assert blue_cut(s, .Hemocyanin) < 25
     assert blue_cut(Settings { warmth: 0 }, .Venous) < 40
     assert blue_cut(Settings { dim: 40 }, .Hemocyanin) > blue_cut(s, .Hemocyanin)
+}
+
+test "the sheet stays out of recordings until asked, and the choice is saved" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s")?
+        assert !Settings {}.filmed && Settings {}.numbers(7)[22] == 0 && Settings {}.numbers(7)[23] == 7
+        let s = Settings {}
+        let .Set { key, value } = event_of(122, 1) else { assert false; return }
+        s.set(key, value)
+        assert s.filmed && s.numbers(0)[22] == 1
+        save_settings("/s", s)?
+        assert load_settings("/s").filmed
+        // Settings saved before there was a choice.
+        std.sys.write_text("/s/settings.json", std.json.encode(s).replace("\"filmed\":true,", ""))?
+        assert !load_settings("/s").filmed && load_settings("/s").grain == 50
+    }
 }

@@ -13,6 +13,7 @@ static Report g_queue[64];
 static uint32_t g_head, g_tail;
 static int32_t g_value;
 static NSMutableArray<NSPanel *> *g_panels;  // one HemotypeSheet per display
+static bool g_filmed;  // screenshots and recordings show the sheet
 static NSColor *g_pattern;
 static NSData *g_dither;
 static uint32_t g_dither_side, g_dither_version;
@@ -142,7 +143,7 @@ static HemotypeSheet *make_sheet(NSRect frame) {
     p.hasShadow = NO;
     p.hidesOnDeactivate = NO;
     p.ignoresMouseEvents = YES;
-    p.sharingType = NSWindowSharingNone;
+    p.sharingType = g_filmed ? NSWindowSharingReadOnly : NSWindowSharingNone;
     p.level = SHEET_LEVEL;
     p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                            NSWindowCollectionBehaviorStationary |
@@ -219,6 +220,12 @@ static bool adjust_sheet(HemotypeSheet *p, uint32_t drain, uint32_t grain, float
         (void)e;
         return false;
     }
+}
+
+void hemotype_film(bool shown) {
+    if (shown == g_filmed) return;
+    g_filmed = shown;
+    for (NSPanel *p in g_panels) p.sharingType = shown ? NSWindowSharingReadOnly : NSWindowSharingNone;
 }
 
 static void close_panels(void) {

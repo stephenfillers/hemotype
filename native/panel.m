@@ -625,6 +625,8 @@ static NSMenu *choices(void) {
         add(VIALS[look].name, [NSString stringWithFormat:@"%d", i + 1], EV_PICK, i).state = look == g_shown[V_LOOK];
     }
     [m addItem:NSMenuItem.separatorItem];
+    add(@"Show in Screenshots and Recordings", @"", EV_SET + V_FILMED, !g_shown[V_FILMED]).state = g_shown[V_FILMED] != 0;
+    [m addItem:NSMenuItem.separatorItem];
     add(@"Quit Hemotype", @".", EV_QUIT, 0);
     return m;
 }
@@ -1348,6 +1350,7 @@ void hemotype_sync(const int32_t *values, size_t n) {
         bool icon = g_shown[V_ON] != values[V_ON];
         memcpy(g_shown, values, sizeof g_shown);
         if (icon) g_item.button.image = bar_icon();
+        hemotype_film(g_shown[V_FILMED]);
         if (g_window.visible) refresh_all();
     }
 }
