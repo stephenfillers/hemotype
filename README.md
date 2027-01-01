@@ -2,8 +2,12 @@
 
 An e-ink screen for your Mac, in the menu bar. Written in [Blood](https://github.com/anomalyco/blood).
 
+![A desktop turned to gray paper by Hemotype, with its panel of four vials and sliders open on the right](assets/readme/hemotype.jpg)
+
 Pick a vial, and the whole screen turns to paper: drained of color, tinted, and printed in a few shades with a
 fine pattern of dots. Everything is undone the moment you turn it off.
+
+![The same screen twice: in full color on the left, and as e-ink on the right](assets/readme/before-after.jpg)
 
 ## Install
 
@@ -41,6 +45,10 @@ then Bloodleaf; until it has settings of its own, it starts from theirs.
 Every look is a vial. Four stand on the shelf, where the panel and the number shortcuts reach them, and
 the rest wait in the case, a drawer under the panel: press **Vial case**. Click a
 vial to try it, and drag it to move it.
+
+![Six looks: Plasma is amber, Iodine orange, Venous red, Hemocyanin blue, Biliverdin green and Eosin pink](assets/readme/looks.png)
+
+<img src="assets/readme/case.png" width="600" alt="The panel with the case slid out from under it, holding the other vials in foam">
 
 To add one, put it at the end of `Mode` and its tint in `look.blood`, of `VIALS` in `native/vials.h`, of
 the liquids in `native/scene.m`, and in `SLOTS` in `native/panel.m`.
