@@ -88,13 +88,6 @@ static NSView *backdrop_view(NSRect frame, NSString *group) {
     return v;
 }
 
-// Leaves `keep` (0 to 1) of the color in place.
-static id drain_filter(double keep) {
-    id f = make_filter(@"colorSaturate");
-    [f setValue:@(keep) forKey:@"inputAmount"];
-    return f;
-}
-
 // Five numbers for each of red, green, blue and alpha: how much of each it takes, and what's added.
 typedef struct { float m[20]; } Matrix;
 static id matrix_filter(Matrix m) {
@@ -130,7 +123,6 @@ static id shade_filter(int only, CGColorSpaceRef space) {
 }
 
 @interface HemotypeSheet : NSPanel
-@property(strong) NSView *under;
 @property(strong) NSArray<NSView *> *finish;  // the shades and the tint, on top
 @property(strong) HemotypePatternView *grain, *dither;
 @property uint32_t ditherVersion;
@@ -159,8 +151,6 @@ static HemotypeSheet *make_sheet(NSRect frame) {
     NSRect inside = NSMakeRect(0, 0, frame.size.width, frame.size.height);
     NSView *content = [[NSView alloc] initWithFrame:inside];
     content.wantsLayer = YES;
-    p.under = backdrop_view(inside, @"hemotype");
-    if (p.under) [content addSubview:p.under];
     p.grain = [[HemotypePatternView alloc] initWithFrame:inside];
     p.grain.pattern = g_pattern;
     [content addSubview:p.grain];
@@ -180,12 +170,18 @@ static HemotypeSheet *make_sheet(NSRect frame) {
     return p;
 }
 
-// Sets the shades and the tint, in one pass if possible. Each pass is a cost to the graphics chip
-// whenever something moves.
-static bool finish_sheet(HemotypeSheet *p, bool gray) {
+// How bright red, green and blue look, for turning color to gray.
+static const float GRAY[3] = {0.2126f, 0.7152f, 0.0722f};
+
+// Takes the color out and sets the shades and the tint, in one pass if possible. Each pass copies the whole
+// screen, which is a cost to the graphics chip whenever something moves. The speckle and the dither lie under
+// this, but they are gray, so taking the color out after them comes to the same.
+static bool finish_sheet(HemotypeSheet *p, uint32_t drain) {
     if (p.finish.count != 3) return false;
     CGColorSpaceRef space = (p.screen ?: NSScreen.mainScreen).colorSpace.CGColorSpace;
-    bool smooth = g_curve.length == 0, split = !smooth && !gray;
+    bool smooth = g_curve.length == 0, split = !smooth && drain < 100;
+    float keep = 1 - MIN(drain, 100u) / 100.0f, mix[3][3];  // what each channel takes of red, green and blue
+    for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) mix[c][k] = (1 - keep) * GRAY[k] + (c == k ? keep : 0);
     for (int i = 0; i < 3; i++) {
         NSView *v = p.finish[i];
         v.hidden = i > 0 && !split;
@@ -193,28 +189,21 @@ static bool finish_sheet(HemotypeSheet *p, bool gray) {
         Matrix m = {{[18] = 1}};
         if (smooth) {
             for (int c = 0; c < 3; c++) {
-                m.m[5 * c + c] = g_tint[c] * (1 - g_tint[3]);
+                for (int k = 0; k < 3; k++) m.m[5 * c + k] = g_tint[c] * (1 - g_tint[3]) * mix[c][k];
                 m.m[5 * c + 4] = g_tint[c] * g_tint[3];
             }
-        } else if (split) {
-            for (int c = 0; c < 3; c++) m.m[5 * c + i] = 1;  // this channel alone, as a gray
+        } else {
+            for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) m.m[5 * c + k] = mix[i][k];  // one channel alone, as a gray
         }
-        id first = smooth || split ? matrix_filter(m) : nil, last = smooth ? nil : shade_filter(split ? i : -1, space);
-        if ((smooth || split) && !first) return false;
-        if (!smooth && !last) return false;
-        v.layer.filters = first && last ? @[first, last] : @[first ?: last];
+        id first = matrix_filter(m), last = smooth ? nil : shade_filter(split ? i : -1, space);
+        if (!first || (!smooth && !last)) return false;
+        v.layer.filters = last ? @[first, last] : @[first];
     }
     return true;
 }
 
 static bool adjust_sheet(HemotypeSheet *p, uint32_t drain, uint32_t grain, float mix) {
     @try {
-        if (drain > 0) {
-            id f = drain_filter(1.0 - MIN(drain, 100u) / 100.0);
-            if (!f || !p.under) return false;
-            p.under.layer.filters = @[f];
-        }
-        p.under.hidden = drain == 0;
         p.grain.alphaValue = MIN(grain, 100u) / 100.0;
         p.grain.hidden = grain == 0;
         if (mix > 0 && p.ditherVersion != g_dither_version) {
@@ -225,7 +214,7 @@ static bool adjust_sheet(HemotypeSheet *p, uint32_t drain, uint32_t grain, float
         }
         p.dither.alphaValue = mix;
         p.dither.hidden = mix <= 0;
-        return finish_sheet(p, drain >= 100);
+        return finish_sheet(p, drain);
     } @catch (NSException *e) {
         (void)e;
         return false;

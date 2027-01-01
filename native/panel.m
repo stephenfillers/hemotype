@@ -28,7 +28,7 @@ enum { LAB_TOP = 8, LAB_FLOOR = LAB_TOP + 230, LAB_END = LAB_FLOOR + 44, LAB_TIL
 // away from the panel, and TUCK of it stays underneath. It must be smaller than the panel, to hide there.
 enum { CASE_WIDTH = WIDTH - 8, RAIL = 12, FRONT = 16, TUCK = 14, CASE_TOP = RAIL + 9, CASE_ROW = 172, CASE_ABOVE = 5, CASE_BELOW = 13, CASE_FOAM = CASE_ABOVE + 3 * CASE_ROW + CASE_BELOW, CASE_STEP = 84,
        CASE_LABEL = CASE_TOP + CASE_FOAM + 9, LABEL_HEIGHT = 104, CASE_HEIGHT = CASE_LABEL + LABEL_HEIGHT + 9 + RAIL };
-enum { CASE_DROP = 24 };  // how far below the panel's top it is
+enum { CASE_DROP = 44 };  // how far below the panel's top it is
 static const int SLOTS[VIAL_COUNT] = {0, 11, 6, 1, 2, 4, 3, 5, 10, 9, 8, 7};
 // Where the first tile starts, so that the four are centered.
 enum { CASE_EDGE = (CASE_WIDTH - 4 * CASE_STEP) / 2 };
@@ -749,9 +749,6 @@ enum { PAD = 14, GROUP_GAP = 10, SLIDER_STEP = 36, MENU_STEP = 38 };
     self.keep = [[HemotypeButton alloc] initWithFrame:NSMakeRect(EDGE - 10, LAB_TOP + 9, 154, 44) key:EV_KEEP label:@""];
     self.keep.strong = true;
     [self addSubview:self.keep];
-    self.open = [[HemotypeCaseButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE + 4 - 68 - 122, LAB_TOP + 9, 122, 44) key:0 label:@"Vial case"];
-    self.open.toolTip = @"Opens the drawer with the rest of the vials";
-    [self addSubview:self.open];
     [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE + 4 - 68, LAB_TOP + 9, 68, 44) key:V_ON label:@"Hemotype"]];
 
     CGFloat tile = (in - 3 * 10) / 4;
@@ -762,7 +759,12 @@ enum { PAD = 14, GROUP_GAP = 10, SLIDER_STEP = 36, MENU_STEP = 38 };
         t.toolTip = @"Click to use this look. Drag to move the vial";
         [self addSubview:t];
     }
-    y += high + 10;
+    y += high + 1;
+    // Under the shelf, since it leads to the rest of the vials.
+    self.open = [[HemotypeCaseButton alloc] initWithFrame:NSMakeRect((WIDTH - 148) / 2.0, y, 148, 44) key:0 label:@"Vial case"];
+    self.open.toolTip = @"Opens the drawer with the rest of the vials";
+    [self addSubview:self.open];
+    y += 44 + 7;
     self.slidersTop = y;
     y += PAD;
 
