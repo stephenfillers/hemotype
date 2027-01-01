@@ -25,42 +25,16 @@ void lab_text(NSString *s, NSFont *font, NSColor *color, NSRect r, NSTextAlignme
 }
 
 // A pale knob that floats just above the surface.
-// A domed button, lit from above, in a shallow dish.
-static void knob(NSRect r) {
-    CGFloat half = NSHeight(r) / 2;
+// The plain white knob of a slider or a small switch.
+static void dot(NSRect r) {
     [NSGraphicsContext saveGraphicsState];
     NSShadow *s = [NSShadow new];
     s.shadowBlurRadius = 4;
-    s.shadowOffset = NSMakeSize(0, -1.5);
-    s.shadowColor = [NSColor colorWithWhite:0 alpha:0.65];
+    s.shadowOffset = NSMakeSize(0, -1);
+    s.shadowColor = [NSColor colorWithWhite:0 alpha:0.5];
     [s set];
-    fill(r, half, rgb(0xC9CDD0));
+    fill(r, NSHeight(r) / 2, rgb(0xF4F6F7));
     [NSGraphicsContext restoreGraphicsState];
-    [[[NSGradient alloc] initWithStartingColor:rgb(0xFFFFFF) endingColor:rgb(0xA9AEB3)] drawInBezierPath:round_rect(r, half) angle:90];
-    NSRect dish = NSInsetRect(r, half * 0.24, half * 0.24);
-    [[[NSGradient alloc] initWithStartingColor:rgb(0xD3D7DA) endingColor:rgb(0xF6F8F9)] drawInBezierPath:round_rect(dish, NSHeight(dish) / 2) angle:90];
-}
-
-// Draws a thin line just inside a rounded shape, fading from `top` to `low`.
-static void rim(NSRect r, CGFloat radius, NSColor *top, NSColor *low) {
-    [NSGraphicsContext saveGraphicsState];
-    NSBezierPath *edge = round_rect(r, radius);
-    [edge appendBezierPath:round_rect(NSInsetRect(r, 0.75, 0.75), radius - 0.75)];
-    edge.windingRule = NSWindingRuleEvenOdd;
-    [edge addClip];
-    [[[NSGradient alloc] initWithStartingColor:top endingColor:low] drawInRect:r angle:90];
-    [NSGraphicsContext restoreGraphicsState];
-}
-
-// The body of a button: dark glass, or pale if it is `strong`. It is lit from above while it is up. Pressed, it
-// goes dark and the light is on its lower edge.
-static void glass(NSRect r, bool strong, CGFloat down, bool near) {
-    r = NSInsetRect(r, 0.5, 0.5);
-    CGFloat up = 1 - down, top = (near ? 0.20 : 0.15) * up + 0.03 * down, low = (near ? 0.11 : 0.07) * up + 0.07 * down;
-    if (strong) top = (near ? 1 : 0.97) * up + 0.66 * down, low = (near ? 0.84 : 0.78) * up + 0.76 * down;
-    [[[NSGradient alloc] initWithStartingColor:lab_ink(top) endingColor:lab_ink(low)] drawInBezierPath:round_rect(r, 10) angle:90];
-    if (strong) rim(r, 10, [NSColor colorWithWhite:down > 0.5 ? 0 : 1 alpha:0.5], [NSColor colorWithWhite:down > 0.5 ? 1 : 0 alpha:0.22]);
-    else rim(r, 10, lab_ink(0.34 * up + 0.05 * down), lab_ink(0.07 * up + 0.20 * down));
 }
 
 void lab_name(NSRect r, NSString *name, CGFloat size, bool picked, CGFloat lit) {
@@ -130,20 +104,14 @@ void lab_plain_vial(NSRect r, NSColor *color, bool lit) {
 void lab_track(CGFloat x, CGFloat end, CGFloat at, CGFloat y, NSColor *color, bool live) {
     fill(NSMakeRect(x, y - 2, end - x, 4), 2, lab_ink(live ? 0.15 : 0.08));
     if (live) fill(NSMakeRect(x, y - 2, at - x, 4), 2, color);
-    if (live) knob(NSMakeRect(at - 8, y - 8, 16, 16));
+    if (live) dot(NSMakeRect(at - 8, y - 8, 16, 16));
     else fill(NSMakeRect(at - 8, y - 8, 16, 16), 8, rgb(0x4A5054));
 }
 
 void lab_switch(NSRect r, bool on, NSColor *color) {
-    // A channel sunk into the panel, with a lit tube along it when it is on.
-    CGFloat half = NSHeight(r) / 2;
-    NSBezierPath *channel = round_rect(r, half);
-    NSColor *dark = on ? [color blendedColorWithFraction:0.45 ofColor:NSColor.blackColor] : rgb(0x0A0B0D);
-    NSColor *pale = on ? [color blendedColorWithFraction:0.10 ofColor:NSColor.whiteColor] : rgb(0x2A2D30);
-    [[[NSGradient alloc] initWithColorsAndLocations:dark, 0.0, on ? color : rgb(0x1B1D20), 0.45, pale, 1.0, nil] drawInBezierPath:channel angle:90];
-    rim(r, half, [NSColor colorWithWhite:0 alpha:0.55], lab_ink(0.30));
+    fill(r, NSHeight(r) / 2, on ? color : lab_ink(0.18));
     CGFloat d = NSHeight(r) - 4;
-    knob(NSMakeRect(on ? NSMaxX(r) - d - 2 : NSMinX(r) + 2, NSMinY(r) + 2, d, d));
+    dot(NSMakeRect(on ? NSMaxX(r) - d - 2 : NSMinX(r) + 2, NSMinY(r) + 2, d, d));
 }
 
 void lab_field(NSRect r, NSString *value, bool live) {
@@ -164,8 +132,8 @@ void lab_field(NSRect r, NSString *value, bool live) {
     [v stroke];
 }
 
-void lab_button(NSRect r, NSString *label, bool strong, CGFloat down, bool near) {
-    glass(r, strong, down, near);
+void lab_button(NSRect r, NSString *label, bool strong, CGFloat down) {
+    fill(NSInsetRect(r, 4, 5), 9, strong ? lab_ink(0.95 - 0.25 * down) : lab_ink(0.13 - 0.06 * down));
     lab_text(label, lab_font(13, NSFontWeightMedium), strong ? night() : lab_ink(0.95), r, NSTextAlignmentCenter);
 }
 
@@ -211,33 +179,6 @@ void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright) {
 void lab_recess(NSRect r, CGFloat radius) {
     fill(NSOffsetRect(r, 0, 0.75), radius, lab_ink(0.28));  // its lower edge catches the light
     fill(r, radius, rgb(0x07080A));
-}
-
-void lab_key(NSRect r, NSString *label, NSColor *lamp, CGFloat down, bool near, int way) {
-    glass(r, false, down, near);
-    CGFloat y = NSMidY(r);
-    NSRect light = NSMakeRect(NSMinX(r) + 13, y - 3, 6, 6);
-    [NSGraphicsContext saveGraphicsState];
-    if (lamp) {
-        NSShadow *s = [NSShadow new];
-        s.shadowBlurRadius = 7;
-        s.shadowOffset = NSZeroSize;
-        s.shadowColor = lamp;
-        [s set];
-    }
-    fill(light, 3, lamp ?: lab_ink(0.22));
-    [NSGraphicsContext restoreGraphicsState];
-    lab_text(label, lab_font(13, NSFontWeightMedium), lab_ink(0.95), NSMakeRect(NSMinX(r) + 27, NSMinY(r), NSWidth(r) - 46, NSHeight(r)), NSTextAlignmentLeft);
-    CGFloat x = NSMaxX(r) - 15;
-    NSBezierPath *v = [NSBezierPath bezierPath];
-    [v moveToPoint:NSMakePoint(x - way * 2, y - 4)];
-    [v lineToPoint:NSMakePoint(x + way * 2, y)];
-    [v lineToPoint:NSMakePoint(x - way * 2, y + 4)];
-    v.lineWidth = 1.5;
-    v.lineCapStyle = NSLineCapStyleRound;
-    v.lineJoinStyle = NSLineJoinStyleRound;
-    [lab_ink(near ? 0.8 : 0.5) set];
-    [v stroke];
 }
 
 void lab_drawer(NSRect r, NSRect plate) {

@@ -19,12 +19,9 @@ void lab_plain_vial(NSRect r, NSColor *color, bool lit);
 void lab_track(CGFloat x, CGFloat end, CGFloat at, CGFloat y, NSColor *color, bool live);
 void lab_switch(NSRect r, bool on, NSColor *color);
 void lab_field(NSRect r, NSString *value, bool live);
-void lab_button(NSRect r, NSString *label, bool strong, CGFloat down, bool near);
+void lab_button(NSRect r, NSString *label, bool strong, CGFloat down);  // for when keys.h can't draw one
 NSBezierPath *lab_card(NSSize size, CGFloat top);
 void lab_case(NSBezierPath *card);
-// The button that opens the case: dark glass with a small light. `lamp` is the light's color, if it is on.
-// `down` is how far it is pressed, from 0 to 1, and `way` is the side its arrow points to.
-void lab_key(NSRect r, NSString *label, NSColor *lamp, CGFloat down, bool near, int way);
 // A bar from empty to `part` full.
 void lab_meter(NSRect r, CGFloat part, NSColor *color);
 // The case is a steel drawer. A bar of it, lit from above, or from the left if `upright`.

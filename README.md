@@ -20,6 +20,12 @@ vial to try it, and drag it to move it.
 To add one, put it at the end of `Mode` and its tint in `look.blood`, of `VIALS` in `native/vials.h`, of
 the liquids in `native/scene.m`, and in `SLOTS` in `native/panel.m`.
 
+## Shortcuts
+
+Right-click the icon in the menu bar, or the panel, for a menu with the shortcuts and **Quit**. They all
+start with ⌃⌥⌘: `P` turns it on or off, `1` to `4` pick a vial from the shelf, `S` limits the shades
+of gray or stops limiting them, `Return` keeps a look that is on trial, and `.` quits.
+
 ## Undoing things
 
 Everything Hemotype does ends with its process: quitting, crashing or restarting the Mac all bring the
@@ -40,6 +46,7 @@ normal screen back. It changes no system settings and never opens at login.
 | `native/host.m` | The click-through sheet, which does everything to the screen, and the shortcuts |
 | `native/panel.m` | The menu bar icon and its panel |
 | `native/lab.m` | Drawing the panel's controls |
+| `native/keys.m` | Its main buttons, solid keys and a switch rendered with Metal |
 | `native/vials.h` | The name, story and motion of every vial |
 | `native/scene.m` | The panel's vials, ray traced with Metal |
 | `native/logo.m` | Drawing the menu bar icon |

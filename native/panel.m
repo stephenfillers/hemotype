@@ -5,6 +5,7 @@
 // Its look is a laboratory: lab.m draws the controls and scene.m the vials.
 #import "hemotype.h"
 #import "logo.h"
+#import "keys.h"
 #import "lab.h"
 #import "scene.h"
 #import <QuartzCore/QuartzCore.h>
@@ -43,6 +44,7 @@ static bool is_lit(int look) { return g_shown[V_ON] && g_shown[V_LOOK] == look; 
 static void refresh_all(void);
 static void place_hand(void);
 static bool case_out(void);
+static bool calm(void);
 static void fit_case(void);
 static void toggle_case(void);
 static void grab_case(NSEvent *e), pull_case(NSEvent *e), release_case(NSEvent *e);
@@ -51,9 +53,12 @@ static void grab_case(NSEvent *e), pull_case(NSEvent *e), release_case(NSEvent *
 
 @interface HemotypeControl : NSView
 @property int key;
+@property double at;  // how far a moving part has come on its way to `goal`, from 0 to 1
 @property(copy) NSString *label;
 - (int)shown;
 - (void)report:(int)value;
+- (double)goal;
+- (double)moved;
 @end
 
 // The color of switches and sliders, gray while the look is off.
@@ -61,10 +66,37 @@ static NSColor *accent(void) { return g_shown[V_ON] ? fluid(g_shown[V_LOOK]) : r
 // Unlimited shades leave nothing to dither.
 static bool dithers(void) { return g_shown[V_SHADES] && g_shown[V_DITHER]; }
 
-@implementation HemotypeControl
+@implementation HemotypeControl { NSTimer *_mover; CFTimeInterval _then; }
+- (double)goal { return 0; }
+// Where the moving part is now. It starts a move if it isn't where it belongs.
+- (double)moved {
+    if (self.at < 0 || calm()) self.at = self.goal;  // the first time it is there already
+    if (self.at == self.goal || _mover) return self.at;
+    _then = CACurrentMediaTime();
+    __weak HemotypeControl *me = self;
+    _mover = [NSTimer timerWithTimeInterval:1 / 120.0 repeats:YES block:^(NSTimer *t) {
+        HemotypeControl *c = me;
+        if (!c) { [t invalidate]; return; }
+        [c move];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_mover forMode:NSRunLoopCommonModes];
+    return self.at;
+}
+- (void)move {
+    CFTimeInterval now = CACurrentMediaTime();
+    self.at += (self.goal - self.at) * (1 - exp(-(now - _then) * 26));
+    _then = now;
+    if (fabs(self.at - self.goal) < 0.01) {
+        self.at = self.goal;
+        [_mover invalidate];
+        _mover = nil;
+    }
+    self.needsDisplay = YES;
+}
 - (instancetype)initWithFrame:(NSRect)f key:(int)key label:(NSString *)label {
     if ((self = [super initWithFrame:f])) {
         _key = key;
+        _at = -1;
         _label = [label copy];
         self.accessibilityElement = YES;
         self.accessibilityLabel = label;
@@ -465,8 +497,10 @@ static const double SLANT[12][2] = {{-0.4, 0}, {0.5, 1}, {-2.6, -1}, {0.3, 0}, {
 - (void)mouseExited:(NSEvent *)e { (void)e; self.near = false; self.needsDisplay = YES; }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
-    lab_button(self.bounds, self.label, self.strong, self.held, self.near);
+    Key k = {.label = self.label, .pale = self.strong, .move = self.moved, .near = self.near};
+    if (!key_draw(k, self.bounds)) lab_button(self.bounds, self.label, self.strong, k.move);
 }
+- (double)goal { return self.held; }
 - (bool)holds:(NSEvent *)e { return NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds); }
 - (void)mouseDown:(NSEvent *)e { (void)e; self.held = true; self.needsDisplay = YES; }
 - (void)mouseDragged:(NSEvent *)e { self.held = [self holds:e]; self.needsDisplay = YES; }
@@ -484,13 +518,15 @@ static const double SLANT[12][2] = {{-0.4, 0}, {0.5, 1}, {-2.6, -1}, {0.3, 0}, {
 @interface HemotypeCaseButton : HemotypeButton
 @end
 @implementation HemotypeCaseButton
-// It stays in while the case is out. Its light is the color of a look that comes from the case.
+// It stays in while the case is out. Its light is the color of the look, while the case is out or the look comes from it.
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     bool away = place_of(g_shown[V_LOOK]) < 0;
-    NSColor *lamp = g_case_open || away ? accent() : nil;
-    lab_key(self.bounds, self.label, lamp, self.held ? 1 : g_case_open ? 0.7 : 0, self.near, g_case_left == g_case_open ? 1 : -1);
+    NSColor *lamp = g_shown[V_ON] && (g_case_open || away) ? accent() : nil;
+    Key k = {.label = self.label, .lamp = lamp, .move = self.moved, .near = self.near};
+    if (!key_draw(k, self.bounds)) lab_button(self.bounds, self.label, false, k.move);
 }
+- (double)goal { return self.held ? 1 : g_case_open ? 0.7 : 0; }
 - (void)press { toggle_case(); }
 - (id)accessibilityValue { return g_case_open ? @"Open" : @"Shut"; }
 @end
@@ -539,9 +575,15 @@ enum { TRACK = 106, RUN = WIDTH - 2 * EDGE - TRACK - 44 };
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
+    if (self.key == V_ON) {  // its light comes on as it tips over
+        double at = self.moved;
+        Key k = {.rocker = true, .lamp = at > 0 ? [fluid(g_shown[V_LOOK]) colorWithAlphaComponent:at * at] : nil, .move = at};
+        if (key_draw(k, self.bounds)) return;
+    }
     if (self.key != V_ON) lab_text(self.label, lab_font(13, NSFontWeightRegular), lab_ink(0.95), NSMakeRect(0, 0, w - 54, h), NSTextAlignmentLeft);
     lab_switch(NSMakeRect(w - 38, h / 2 - 11, 38, 22), self.shown != 0, accent());
 }
+- (double)goal { return self.shown != 0; }
 - (void)mouseDown:(NSEvent *)e { (void)e; [self report:!self.shown]; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityCheckBoxRole; }
 - (id)accessibilityValue { return @(self.shown != 0); }
@@ -551,6 +593,39 @@ enum { TRACK = 106, RUN = WIDTH - 2 * EDGE - TRACK - 44 };
 static NSString *clock_text(int minute) {
     int h = minute / 60;
     return [NSString stringWithFormat:@"%d:%02d %@", h % 12 ? h % 12 : 12, minute % 60, h < 12 ? @"am" : @"pm"];
+}
+
+// The menu behind a right click, on the panel, the case or the icon in the menu bar: the shortcuts, and Quit.
+@interface HemotypeChoices : NSObject
+@end
+@implementation HemotypeChoices
+- (void)choose:(NSMenuItem *)item { hemotype_push((int)item.tag & 255, (int)item.tag >> 8); }
+@end
+
+static NSMenu *choices(void) {
+    static HemotypeChoices *target;
+    if (!target) target = [HemotypeChoices new];
+    NSMenu *m = [NSMenu new];
+    m.autoenablesItems = NO;
+    m.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    NSMenuItem *(^add)(NSString *, NSString *, int, int) = ^(NSString *title, NSString *key, int code, int value) {
+        NSMenuItem *it = [m addItemWithTitle:title action:@selector(choose:) keyEquivalent:key];
+        it.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
+        it.target = target;
+        it.tag = code | value << 8;
+        return it;
+    };
+    add(g_shown[V_ON] ? @"Turn Off" : @"Turn On", @"p", EV_TOGGLE, 0);
+    if (g_shown[V_TRIAL]) add(@"Keep This Look", @"\r", EV_KEEP, 0);
+    add(@"Limit Shades of Gray", @"s", EV_SHADES, 0).state = g_shown[V_SHADES] != 0;
+    [m addItem:NSMenuItem.separatorItem];
+    for (int i = 0; i < 4; i++) {
+        int look = g_shown[V_SHELF + i];
+        add(VIALS[look].name, [NSString stringWithFormat:@"%d", i + 1], EV_PICK, i).state = look == g_shown[V_LOOK];
+    }
+    [m addItem:NSMenuItem.separatorItem];
+    add(@"Quit Hemotype", @".", EV_QUIT, 0);
+    return m;
 }
 
 // A choice from a menu: a start time, a look, the number of shades or a dither pattern.
@@ -604,7 +679,7 @@ static NSString *clock_text(int minute) {
 - (BOOL)accessibilityPerformPress { [self openMenu]; return YES; }
 @end
 
-// "Keep this look" during the trial, "Quit", and the case's "Swap". `key` is the code to send, unless
+// "Keep this look" during the trial, and the case's "Swap". `key` is the code to send, unless
 // there's something else to do.
 // The app's name, over the picture of the shelf.
 @interface HemotypeTitle : NSView
@@ -631,13 +706,18 @@ static NSString *clock_text(int minute) {
 }
 @end
 
+// The space inside a group of settings and between groups, and how far apart their rows are.
+enum { PAD = 14, GROUP_GAP = 10, SLIDER_STEP = 36, MENU_STEP = 38 };
+
 @interface HemotypePanelView : NSView
 @property(strong) HemotypeEdge *edge;
 @property(strong) HemotypeCaseButton *open;
-@property(strong) HemotypeButton *keep, *quit;
+@property(strong) HemotypeButton *keep;
+@property(strong) HemotypeTitle *title;
 @property CGFloat slidersTop, menusTop, hoursTop, rowsTop;
 @end
 @implementation HemotypePanelView
+- (NSMenu *)menuForEvent:(NSEvent *)e { (void)e; return choices(); }
 - (BOOL)isFlipped { return YES; }
 
 // Adds a slider row at `y` and returns where the next row goes.
@@ -647,7 +727,7 @@ static NSString *clock_text(int minute) {
     s.most = most;
     s.toolTip = tip;
     [self addSubview:s];
-    return y + 31;
+    return y + SLIDER_STEP;
 }
 
 - (void)build {
@@ -656,11 +736,16 @@ static NSString *clock_text(int minute) {
     HemotypeScene *scene = [[HemotypeScene alloc] initWithFrame:NSMakeRect(5, LAB_TOP + 1, WIDTH - 10, LAB_END - LAB_TOP - 1)];
     scene.row = ROW_SHELF;
     [self addSubview:scene];
-    [self addSubview:[[HemotypeTitle alloc] initWithFrame:NSMakeRect(EDGE, LAB_TOP + 19, 90, 24)]];
-    self.open = [[HemotypeCaseButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46 - 14 - 118, LAB_TOP + 16, 118, 30) key:0 label:@"Vial case"];
+    self.title = [[HemotypeTitle alloc] initWithFrame:NSMakeRect(EDGE, LAB_TOP + 19, 90, 24)];
+    [self addSubview:self.title];
+    // During the trial, the button that keeps the look stands where the title was.
+    self.keep = [[HemotypeButton alloc] initWithFrame:NSMakeRect(EDGE - 10, LAB_TOP + 9, 154, 44) key:EV_KEEP label:@""];
+    self.keep.strong = true;
+    [self addSubview:self.keep];
+    self.open = [[HemotypeCaseButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE + 4 - 68 - 122, LAB_TOP + 9, 122, 44) key:0 label:@"Vial case"];
     self.open.toolTip = @"Opens the drawer with the rest of the vials";
     [self addSubview:self.open];
-    [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 46, LAB_TOP + 19, 46, 24) key:V_ON label:@"Hemotype"]];
+    [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(WIDTH - EDGE + 4 - 68, LAB_TOP + 9, 68, 44) key:V_ON label:@"Hemotype"]];
 
     CGFloat tile = (in - 3 * 10) / 4;
     for (int i = 0; i < 4; i++) {
@@ -672,7 +757,7 @@ static NSString *clock_text(int minute) {
     }
     y += high + 10;
     self.slidersTop = y;
-    y += 10;
+    y += PAD;
 
     const struct { int key; NSString *name, *tip; int most; } sliders[] = {
         {V_GRAIN, @"Speckle", @"Fine random specks over the picture. Dithering keeps white pages nearly clear of them", 100},
@@ -682,7 +767,7 @@ static NSString *clock_text(int minute) {
         {V_DIM, @"Darken", @"Dims the picture without changing your display's brightness", 40},
     };
     for (int i = 0; i < 5; i++) y = [self addSlider:sliders[i].key name:sliders[i].name tip:sliders[i].tip from:0 to:sliders[i].most at:y];
-    y += 28;
+    y += 2 * PAD + GROUP_GAP - (SLIDER_STEP - 28);
     const struct { int key; NSString *name, *tip; } menus[] = {
         {V_SHADES, @"Shades of gray", @"How many tones the screen may use. Real e-ink has 16"},
         {V_DITHER, @"Dithering", @"Mixes dots of two shades to suggest the ones in between. Shows most with fewer shades"},
@@ -692,13 +777,13 @@ static NSString *clock_text(int minute) {
         HemotypePill *p = [[HemotypePill alloc] initWithFrame:NSMakeRect(EDGE + TRACK, y, in - TRACK, 26) key:menus[i].key label:menus[i].name];
         p.toolTip = menus[i].tip;
         [self addSubview:p];
-        y += 33;
+        y += MENU_STEP;
     }
     y = [self addSlider:V_STRENGTH name:@"Dither strength" tip:@"How boldly the pattern shows. Black text on white stays clean" from:0 to:100 at:y];
     y = [self addSlider:V_DOT name:@"Dither size" tip:@"How big the dots or lines are" from:1 to:8 at:y];
-    y += 17;
+    y += PAD + GROUP_GAP - (SLIDER_STEP - 28);
     self.hoursTop = y;
-    y += 12;
+    y += PAD;
     [self addSubview:[[HemotypeSwitch alloc] initWithFrame:NSMakeRect(EDGE, y, in, 24) key:V_SCHEDULED label:@"Change look by time of day"]];
     y += 34;
     self.rowsTop = y;
@@ -709,11 +794,6 @@ static NSString *clock_text(int minute) {
                                                   label:[HOURS[i] stringByAppendingString:@" look"]]];
         y += 32;
     }
-    self.keep = [[HemotypeButton alloc] initWithFrame:NSMakeRect(EDGE, 0, in - 84, 32) key:EV_KEEP label:@"Keep this look"];
-    self.keep.strong = true;
-    [self addSubview:self.keep];
-    self.quit = [[HemotypeButton alloc] initWithFrame:NSMakeRect(WIDTH - EDGE - 74, 0, 74, 32) key:EV_QUIT label:@"Quit"];
-    [self addSubview:self.quit];
     self.edge = [[HemotypeEdge alloc] initWithFrame:self.bounds];
     self.edge.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:self.edge];
@@ -723,10 +803,8 @@ static NSString *clock_text(int minute) {
 // The schedule's times only take up room while the schedule is on.
 - (void)fit {
     bool open = g_shown[V_SCHEDULED] != 0;
-    CGFloat y = self.rowsTop + (open ? 3 * 32 : 0) + 18, height = y + 32 + 18;
+    CGFloat height = self.rowsTop + (open ? 3 * 32 : 0) - 10 + PAD + 12;
     for (NSView *v in self.subviews) if ([v isKindOfClass:HemotypePill.class] && ((HemotypePill *)v).isSchedule) v.hidden = !open;
-    [self.keep setFrameOrigin:NSMakePoint(NSMinX(self.keep.frame), y)];
-    [self.quit setFrameOrigin:NSMakePoint(NSMinX(self.quit.frame), y)];
     if (height == NSHeight(self.frame)) return;
     if (!g_window || self.window != g_window) { [self setFrameSize:NSMakeSize(WIDTH, height)]; return; }
     NSRect f = g_window.frame;
@@ -739,24 +817,22 @@ static NSString *clock_text(int minute) {
     (void)dirty;
     NSBezierPath *card = lab_card(self.bounds.size, LAB_TOP);
     lab_case(card);
-    lab_group(WIDTH, self.slidersTop, self.menusTop - 21);
-    lab_group(WIDTH, self.menusTop - 11, self.hoursTop - 10);
-    lab_group(WIDTH, self.hoursTop, NSMinY(self.keep.frame) - 12);
+    lab_group(WIDTH, self.slidersTop, self.menusTop - PAD - GROUP_GAP);
+    lab_group(WIDTH, self.menusTop - PAD, self.hoursTop - GROUP_GAP);
+    lab_group(WIDTH, self.hoursTop, NSHeight(self.bounds) - 12);
     NSFont *f = lab_font(13, NSFontWeightRegular);
     NSString *menus[] = {@"Shades of gray", @"Dithering"};
-    for (int i = 0; i < 2; i++) lab_text(menus[i], f, lab_ink(0.95), NSMakeRect(EDGE, self.menusTop + i * 33, TRACK, 26), NSTextAlignmentLeft);
+    for (int i = 0; i < 2; i++) lab_text(menus[i], f, lab_ink(0.95), NSMakeRect(EDGE, self.menusTop + i * MENU_STEP, TRACK, 26), NSTextAlignmentLeft);
     for (int i = 0; g_shown[V_SCHEDULED] && i < 3; i++) {
         lab_text(HOURS[i], f, lab_ink(0.95), NSMakeRect(EDGE, self.rowsTop + i * 32, 74, 26), NSTextAlignmentLeft);
-    }
-    if (!g_shown[V_TRIAL]) {
-        lab_text(@"\u2303\u2325\u2318P turns it on or off", lab_font(12, NSFontWeightRegular), lab_ink(0.6), self.keep.frame, NSTextAlignmentLeft);
     }
 }
 
 - (void)refresh {
     [self fit];
-    self.keep.hidden = g_shown[V_TRIAL] == 0;
-    self.keep.label = [NSString stringWithFormat:@"Keep this look (%d)", g_shown[V_TRIAL]];
+    self.title.hidden = g_shown[V_TRIAL] != 0;
+    self.keep.hidden = !self.title.hidden;
+    self.keep.label = [NSString stringWithFormat:@"Keep this look %d", g_shown[V_TRIAL]];
     self.needsDisplay = YES;
     for (NSView *v in self.subviews) {
         if ([v isKindOfClass:HemotypeScene.class]) [(HemotypeScene *)v follow]; else if ([v isKindOfClass:HemotypeControl.class]) v.needsDisplay = YES;
@@ -779,6 +855,7 @@ static NSString *clock_text(int minute) {
 @property(strong) HemotypeButton *swap;
 @end
 @implementation HemotypeCaseView { int _says; }  // what the label says
+- (NSMenu *)menuForEvent:(NSEvent *)e { (void)e; return choices(); }
 - (BOOL)isFlipped { return YES; }
 - (void)build {
     for (int row = 0; row < 3; row++) {
@@ -796,7 +873,7 @@ static NSString *clock_text(int minute) {
         t.toolTip = VIALS[SLOTS[i]].lore;
         [self addSubview:t];
     }
-    self.swap = [[HemotypeButton alloc] initWithFrame:NSMakeRect(CASE_WIDTH - 30 - 150, CASE_LABEL + 65, 150, 29) key:0 label:@""];
+    self.swap = [[HemotypeButton alloc] initWithFrame:NSMakeRect(CASE_WIDTH - 26 - 160, CASE_LABEL + 59, 160, 42) key:0 label:@""];
     self.swap.strong = true;
     self.swap.act = ^{ shelve(g_shown[V_LOOK], g_place); };
     [self addSubview:self.swap];
@@ -1132,6 +1209,12 @@ static void release_case(NSEvent *e) {
 @implementation HemotypeMenu
 - (void)clicked:(id)sender {
     (void)sender;
+    NSEvent *e = NSApp.currentEvent;
+    if (e.type == NSEventTypeRightMouseDown || (e.type == NSEventTypeLeftMouseDown && e.modifierFlags & NSEventModifierFlagControl)) {
+        NSView *b = g_item.button;
+        [choices() popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, b.flipped ? NSHeight(b.bounds) + 5 : -5) inView:b];
+        return;
+    }
     if (g_window.visible) { close_panel(); return; }
     NSView *view = hemotype_panel_view();
     if (!g_window) g_window = make_window(view);
@@ -1161,9 +1244,10 @@ static NSImage *bar_icon(void) {
 void hemotype_menu_open(void) {
     static HemotypeMenu *menu;
     menu = [HemotypeMenu new];
+    key_prepare();
     g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     g_item.button.image = bar_icon();
-    g_item.button.toolTip = @"Hemotype";
+    g_item.button.toolTip = @"Hemotype. Right-click for shortcuts and Quit";
     g_item.button.accessibilityLabel = @"Hemotype";
     g_item.button.target = menu;
     g_item.button.action = @selector(clicked:);
