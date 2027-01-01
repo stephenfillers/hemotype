@@ -96,26 +96,53 @@ static float noise(float3 p) {
 
 // The case: dark foam, cut to the outline of each vial, which lies half sunk in it. Lit from above.
 static float cutout(float2 p) { return smin(smin(outside(p), crimp(p), 0.05), lid(p), 0.05) - 0.022; }
+// Closed-cell foam: smooth and matte, with fine pores. 1 is flat; a pore is darker, and lit on its lower lip.
+static float pores(float2 p) {
+    p *= 38.0;
+    float2 c = floor(p);
+    float shade = 1.0;
+    for (int k = 0; k < 9; k++) {
+        float2 at = c + float2(k % 3 - 1, k / 3 - 1);
+        float id = dot(at, float2(1.0, 157.0)), size = 0.16 + 0.34 * pow(hash(id + 3.1), 2.0);
+        float2 off = p - at - 0.2 - 0.6 * float2(hash(id), hash(id + 7.7));
+        float far = length(off) / size;
+        shade -= 0.50 * smoothstep(1.0, 0.45, far);
+        shade += 0.34 * smoothstep(0.45, 0.0, abs(far - 1.12)) * saturate(-off.y / size);
+    }
+    return shade;
+}
+
+// How strongly a vial's liquid lights a spot `x` from its axis: full beside it, fading with distance. The
+// cap and neck give off nothing.
+static float near_liquid(float x, float y) {
+    float d = length(float2(max(abs(x) - R, 0.0), max(max(y - LEVEL + 0.06, 0.10 - y), 0.0)));
+    float near = saturate(1.0 - d / 0.46);
+    return near * near * near;  // it is gone before the next vial or row
+}
+
 static float3 foam(float3 o, float3 d, constant Scene &s) {
     float3 p = o + d * (-o.z / min(d.z, -0.05));
     int i = int(clamp(round(p.x / s.spread + 1.5), 0.0, 3.0));
     float x = p.x - stand(i, s), y = p.y;
     float2 q = float2(abs(x), y);
     float e = cutout(q);
-    float grit = hash(floor(p.x * 90.0) + 71.0 * floor(p.y * 90.0)), coarse = noise(float3(p.xy * 26.0, 1.0));
-    float3 c = float3(0.128, 0.135, 0.147) * (0.74 + 0.26 * grit + 0.26 * coarse);
+    float3 c = float3(0.118, 0.123, 0.132), own = glow_of(i, s) * near_liquid(x, y), light = 0;
+    for (int j = 0; j < 4; j++) {
+        if (s.lit[j] > 0.001) light += glow_of(j, s) * s.lit[j] * near_liquid(p.x - stand(j, s), y);
+    }
     float2 n = normalize(float2((cutout(q + float2(0.004, 0)) - cutout(q - float2(0.004, 0))) * sign(x), cutout(q + float2(0, 0.004)) - cutout(q - float2(0, 0.004))) + 1e-5);
     if (e > 0) {
+        float cell = mix(1.0, pores(p.xy), smoothstep(0.0, 0.03, e));
         c *= 1.0 - 0.35 * exp(-e * 30.0);                                  // the foam rounds off into the cut
-        c += float3(0.17, 0.178, 0.186) * smoothstep(0.022, 0.006, e) * saturate(-n.y * 0.8 + 0.25);  // its lower lip catches the light
-        c += glow_of(i, s) * s.lit[i] * 0.20 * exp(-e * 11.0);
-        return c;
+        c += light * (0.24 + 0.20 * exp(-e * 14.0));
+        c *= cell;
+        return c + float3(0.17, 0.178, 0.186) * smoothstep(0.022, 0.006, e) * saturate(-n.y * 0.8 + 0.25);  // its lower lip catches the light
     }
     // Inside, the wall curves down to the bottom: the side that faces up is lit, the other in shadow.
     float deep = smoothstep(0.0, -0.26, e);
     float face = mix(saturate(0.30 - 0.75 * n.y), 0.34, deep);
     c *= 0.10 + 0.55 * face * smoothstep(0.0, -0.05, e);
-    return c + glow_of(i, s) * (0.02 + 0.30 * s.lit[i]) * smoothstep(1.6, 0.2, y);
+    return c + 0.02 * own + 0.42 * light;
 }
 
 static float3 backdrop(float3 o, float3 d, constant Scene &s) {

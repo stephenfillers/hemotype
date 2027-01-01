@@ -14,7 +14,7 @@ then Bloodleaf; until it has settings of its own, it starts from theirs.
 ## Vials
 
 Every look is a vial. Four stand on the shelf, where the panel and the number shortcuts reach them, and
-the rest wait in the case, a drawer under the panel: pull its handle, or click it or **Case**. Click a
+the rest wait in the case, a drawer under the panel: press **Vial case**. Click a
 vial to try it, and drag it to move it.
 
 To add one, put it at the end of `Mode` and its tint in `look.blood`, of `VIALS` in `native/vials.h`, of
