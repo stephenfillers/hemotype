@@ -1286,10 +1286,12 @@ static void open_panel(void);
 }
 - (void)pressed:(NSEvent *)e {
     if (e.type == NSEventTypeRightMouseDown || (e.type == NSEventTypeLeftMouseDown && e.modifierFlags & NSEventModifierFlagControl)) {
-        NSStatusBarButton *b = g_item.button;
         close_panel();
-        [b highlight:YES];
-        [choices() popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, b.flipped ? NSHeight(b.bounds) + 5 : -5) inView:b];
+        // The item itself knows where its menu goes, under a menu bar of any height. It has one only for this click,
+        // since otherwise every click would open it.
+        g_item.menu = choices();
+        [g_item.button performClick:nil];  // returns when the menu closes
+        g_item.menu = nil;
         light_icon();
         return;
     }
