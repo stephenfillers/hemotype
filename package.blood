@@ -11,7 +11,7 @@ Package {
             c_sources: ["native/host.m", "native/panel.m", "native/logo.m", "native/lab.m", "native/keys.m", "native/scene.m"]
             include_dirs: ["native"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Carbon", "CoreGraphics", "Metal", "QuartzCore"]
+            frameworks: ["AppKit", "Carbon", "CoreGraphics", "Metal", "QuartzCore", "ServiceManagement"]
         }
     }
 }

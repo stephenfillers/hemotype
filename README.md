@@ -75,7 +75,8 @@ your screen. To have them show it, choose **Show in Screenshots and Recordings**
 ## Undoing things
 
 Everything Hemotype does ends with its process: quitting, crashing or restarting the Mac all bring the
-normal screen back. It changes no system settings and never opens at login.
+normal screen back. It changes no system settings, and opens at login only if you choose **Open at Login** from
+the right-click menu. Turn that off before deleting Hemotype.
 
 `bin/hemotype reset` stops a running copy, by force if it's stuck.
 

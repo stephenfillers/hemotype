@@ -9,6 +9,7 @@
 #import "keys.h"
 #import "lab.h"
 #import "scene.h"
+#import <ServiceManagement/ServiceManagement.h>
 #import <QuartzCore/QuartzCore.h>
 
 static int32_t g_shown[V_COUNT];
@@ -611,6 +612,15 @@ static NSString *clock_text(int minute) {
 @end
 @implementation HemotypeChoices
 - (void)choose:(NSMenuItem *)item { hemotype_push((int)item.tag & 255, (int)item.tag >> 8); }
+// macOS keeps this choice, not Hemotype, since it can also be changed in System Settings.
+- (void)login:(NSMenuItem *)item {
+    SMAppService *me = SMAppService.mainAppService;
+    NSError *e = nil;
+    bool done = item.state == NSControlStateValueOn ? [me unregisterAndReturnError:&e] : [me registerAndReturnError:&e];
+    if (!done) NSLog(@"hemotype: couldn't change opening at login: %@", e);
+    // It was turned off in System Settings, and only there can it be allowed again.
+    if (me.status == SMAppServiceStatusRequiresApproval) [SMAppService openSystemSettingsLoginItems];
+}
 @end
 
 static NSMenu *choices(void) {
@@ -636,6 +646,11 @@ static NSMenu *choices(void) {
     }
     [m addItem:NSMenuItem.separatorItem];
     add(@"Show in Screenshots and Recordings", @"", EV_SET + V_FILMED, !g_shown[V_FILMED]).state = g_shown[V_FILMED] != 0;
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".app"]) {  // macOS opens apps at login, not bare programs
+        NSMenuItem *login = [m addItemWithTitle:@"Open at Login" action:@selector(login:) keyEquivalent:@""];
+        login.target = target;
+        login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
+    }
     [m addItem:NSMenuItem.separatorItem];
     add(@"Quit Hemotype", @".", EV_QUIT, 0);
     return m;
@@ -979,7 +994,10 @@ static void light_icon(void) {
 }
 
 static void hide_case(void);
+static void stop_drop(void);
+
 static void close_panel(void) {
+    stop_drop();
     let_go();
     g_near = nil;
     hide_case();
@@ -1363,7 +1381,54 @@ static void open_panel(void);
 }
 @end
 
+// The panel drops out of the menu bar, with the drawer behind it, and slows as it arrives. It is solid for most
+// of the way, or there would be no movement to see.
+static const double DROP = 28, DROP_TIME = 0.28;
+static CADisplayLink *g_dropper;
+static double g_drop_time, g_drop_last, g_above;  // how far above its place it is now, in whole points, as windows are placed
+
+static void drop_to(double above, double alpha) {
+    for (NSWindow *w in @[g_case_window, g_window]) {
+        if (above != g_above) [w setFrameOrigin:NSMakePoint(NSMinX(w.frame), NSMinY(w.frame) + above - g_above)];
+        if (w.alphaValue != alpha) w.alphaValue = alpha;
+    }
+    g_above = above;
+}
+
+static void stop_drop(void) {
+    if (!g_dropper) return;
+    [g_dropper invalidate];
+    g_dropper = nil;
+    drop_to(0, 1);
+}
+
+@interface HemotypeDropper : NSObject
+@end
+@implementation HemotypeDropper
+- (void)tick {
+    double now = CACurrentMediaTime();
+    g_drop_time += MIN(now - g_drop_last, 1 / 60.0);  // the vials' first picture takes a while, and mustn't use it up
+    g_drop_last = now;
+    double part = g_drop_time / DROP_TIME, left = pow(1 - MIN(1, part), 2.2);
+    if (part >= 1) stop_drop();
+    else drop_to(round(DROP * left), MIN(1, part * 4));
+}
+@end
+
+static void start_drop(void) {
+    static HemotypeDropper *dropper;
+    if (calm()) return;
+    if (!dropper) dropper = [HemotypeDropper new];
+    g_drop_time = 0;
+    g_drop_last = CACurrentMediaTime();
+    drop_to(DROP, 0);
+    // In step with the screen. A window that can't be seen yet has no clock of its own.
+    g_dropper = [(g_window.screen ?: NSScreen.mainScreen) displayLinkWithTarget:dropper selector:@selector(tick)];
+    [g_dropper addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
 static void open_panel(void) {
+    stop_drop();
     NSView *view = hemotype_panel_view();
     if (!g_window) g_window = make_window(view);
     NSWindow *bar = g_item.button.window;
@@ -1372,8 +1437,10 @@ static void open_panel(void) {
     [(HemotypePanelView *)view refresh];
     [g_window setFrameTopLeftPoint:NSMakePoint(x, NSMinY(b) - 1)];
     hemotype_rejoin(g_window);
+    g_window.alphaValue = calm() ? 1 : 0;  // nothing shows until both are in place
     [g_window makeKeyAndOrderFront:nil];
     show_case();
+    start_drop();
     [(HemotypePanelView *)view refresh];  // now that it shows, the vials can move
     [g_window invalidateShadow];
     light_icon();
@@ -1411,10 +1478,13 @@ void hemotype_menu_open(void) {
     }];
 }
 
+static int g_was_on = -1;  // what Blood last sent, or -1 before the saved settings arrive. A control shows its change before that
+
 void hemotype_sync(const int32_t *values, size_t n) {
     @autoreleasepool {
         if (n != V_COUNT) return;
-        bool icon = g_shown[V_ON] != values[V_ON];
+        bool icon = g_was_on != values[V_ON];
+        g_was_on = values[V_ON];
         memcpy(g_shown, values, sizeof g_shown);
         if (icon) g_item.button.image = bar_icon();
         hemotype_film(g_shown[V_FILMED]);
