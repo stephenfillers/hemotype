@@ -72,11 +72,6 @@ of gray or stops limiting them, `Return` keeps a look that is on trial, and `.` 
 Screenshots, recordings and shared screens keep the normal colors, so nobody else sees what Hemotype does to
 your screen. To have them show it, choose **Show in Screenshots and Recordings** from the right-click menu.
 
-## Sounds
-
-The panel is silent until you choose **Sounds** from the right-click menu. Then the switch and the red button
-click, the drawer shuts with a thock, and vials clink as they rock and land on the shelf.
-
 ## Undoing things
 
 Everything Hemotype does ends with its process: quitting, crashing or restarting the Mac all bring the
@@ -101,7 +96,6 @@ the right-click menu. Turn that off before deleting Hemotype.
 | `native/keys.m` | Its main buttons, solid keys and a switch rendered with Metal |
 | `native/vials.h` | The name, story and motion of every vial |
 | `native/scene.m` | The panel's vials, ray traced with Metal |
-| `native/sound.m` | Its sounds, worked out from scratch |
 | `native/logo.m` | Drawing the menu bar icon |
 | `tools/make-icon.sh` | Draws the app icon from two renders of a vial, one of them in ink |
 | `tools/release.sh` | Makes a release, with `tools/hemotype.rb.in` as the recipe |

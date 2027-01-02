@@ -61,7 +61,7 @@ pub fn event_of(code: i32, value: i32) -> Event {
     let keys: Vec<Key> = [
         .On, .Look, .Grain, .Matte, .Warmth, .Drain, .Dim, .Shades, .Scheduled,
         .DayAt, .EveningAt, .NightAt, .DayLook, .EveningLook, .NightLook, .Dither, .Dot, .Strength,
-        .Shelf1, .Shelf2, .Shelf3, .Shelf4, .Filmed, .Sounds,
+        .Shelf1, .Shelf2, .Shelf3, .Shelf4, .Filmed,
     ]
     match code {
         1 => .Toggle

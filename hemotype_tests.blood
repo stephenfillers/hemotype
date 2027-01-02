@@ -282,10 +282,10 @@ test "codes from the panel become events" {
     assert event_of(116, 2) == Event.Set { key: .Dot, value: 2 }
     assert event_of(117, 2) == Event.Set { key: .Strength, value: 2 }
     assert event_of(118, 2) == Event.Set { key: .Shelf1, value: 2 } && event_of(121, 2) == Event.Set { key: .Shelf4, value: 2 }
-    assert event_of(124, 2) == Event.Tick
+    assert event_of(123, 2) == Event.Tick
     assert event_of(5, 3) == Event.Pick { place: 3 }
     assert event_of(-4, 0) == Event.Tick && event_of(102, -1) == Event.Tick
-    assert Settings {}.numbers(0).len() == 37
+    assert Settings {}.numbers(0).len() == 36
 }
 
 test "every combination stays readable" (seed: u64, mut t: std.Tape) {
@@ -528,25 +528,10 @@ test "blue light: red cuts nearly all of it, blue hardly any" {
     assert blue_cut(Settings { dim: 40 }, .Hemocyanin) > blue_cut(s, .Hemocyanin)
 }
 
-test "sounds are off until asked for, and the choice is saved" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/s")?
-        assert !Settings {}.sounds && Settings {}.numbers(7)[23] == 0
-        let s = Settings {}
-        let .Set { key, value } = event_of(123, 1) else { assert false; return }
-        s.set(key, value)
-        assert s.sounds && !s.filmed && s.numbers(0)[23] == 1
-        save_settings("/s", s)?
-        assert load_settings("/s").sounds
-        std.sys.write_text("/s/settings.json", std.json.encode(s).replace("\"sounds\":true,", ""))?
-        assert !load_settings("/s").sounds && load_settings("/s").grain == 50
-    }
-}
-
 test "the sheet stays out of recordings until asked, and the choice is saved" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/s")?
-        assert !Settings {}.filmed && Settings {}.numbers(7)[22] == 0 && Settings {}.numbers(7)[24] == 7
+        assert !Settings {}.filmed && Settings {}.numbers(7)[22] == 0 && Settings {}.numbers(7)[23] == 7
         let s = Settings {}
         let .Set { key, value } = event_of(122, 1) else { assert false; return }
         s.set(key, value)
