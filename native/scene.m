@@ -9,7 +9,7 @@ using namespace metal;
 
 struct Scene { float width, height, floor, pitch; int kind[4]; int place; float lit[4], tilt[4], slope[4], ripple[4], stir[4], flare[4], lift[4]; int samples; float time, spread, shift, down, top, bottom; };
 
-constant float R = 0.33, WALL = 0.034, LEVEL = 1.08;
+constant float R = 0.33, WALL = 0.034;
 constant float3 ROOM = float3(0.051, 0.059, 0.067);
 // The liquids, in the order of vials.h. First their color near the glass.
 constant float3 GLOWS[12] = {
@@ -26,6 +26,9 @@ constant float3 DEEPS[12] = {
 // How fast each liquid closes up, from clear to thick, and how many bubbles (or flecks) it holds.
 constant float THICK[12] = { 1.5, 4.4, 5.5, 8.0, 5.0, 3.4, 4.0, 8.0, 5.0, 2.6, 5.0, 20.0 };
 constant int BUBBLES[12] = { 18, 6, 3, 0, 12, 4, 30, 0, 3, 10, 3, 0 };
+// How high each one stands. No two neighbors in the case or on the first shelf match, and none is under
+// 0.99: the glass is straight from 0.1 to about 1.3, and the liquid is what there is to see.
+constant float LEVELS[12] = { 1.14, 1.03, 1.20, 1.10, 1.02, 0.99, 1.17, 1.13, 1.00, 1.18, 1.05, 1.01 };
 enum Kind { SALINE, PLASMA, IODINE, VENOUS, ARTERIAL, EOSIN, ICHOR, BILIVERDIN, HEMOCYANIN, LUMINOL, HEMERYTHRIN, MERCURY };
 enum Backing { PLACE_ROOM, PLACE_CASE, PLACE_NONE };
 
@@ -55,11 +58,14 @@ static float3 lathe_normal(float3 p, float2 slope) {
 #define NORMAL(shape, p) lathe_normal(p, float2(shape(float2(length(p.xz) + 0.001, p.y)) - shape(float2(length(p.xz) - 0.001, p.y)), \
                                                 shape(float2(length(p.xz), p.y + 0.001)) - shape(float2(length(p.xz), p.y - 0.001))))
 
+// How high the liquid in place `i` stands at rest.
+static float level_of(int i, constant Scene &s) { return s.kind[i] < 0 ? 1.08 : LEVELS[s.kind[i]]; }
+
 // How high the liquid stands at a spot: level, tipped by the slosh, rippled, and climbing the glass.
 static float surface(float2 p, int i, constant Scene &s) {
     float t = s.time, edge = length(p) / (R - WALL);
     float wave = 0.55 * sin(p.x * 17.0 - t * 15.0) + 0.45 * sin(p.y * 15.0 + p.x * 9.0 + t * 12.0) + 0.5 * sin(length(p) * 24.0 - t * 18.0);
-    return LEVEL + s.slope[i] * p.x + 0.3 * s.slope[i] * p.y + s.ripple[i] * wave + (s.kind[i] == MERCURY ? -0.05 : 0.018) * pow(min(edge, 1.0), s.kind[i] == MERCURY ? 4.0 : 9.0);
+    return level_of(i, s) + s.slope[i] * p.x + 0.3 * s.slope[i] * p.y + s.ripple[i] * wave + (s.kind[i] == MERCURY ? -0.05 : 0.018) * pow(min(edge, 1.0), s.kind[i] == MERCURY ? 4.0 : 9.0);
 }
 
 // The color of the vial in place `i`, black if there is none.
@@ -79,7 +85,7 @@ static float3 studio(float3 d) {
 static float3 spill(float3 p, float3 n, constant Scene &s) {
     float3 c = 0;
     for (int i = 0; i < 4; i++) {
-        float3 to = float3(stand(i, s), clamp(p.y, 0.2, LEVEL), 0) - p;
+        float3 to = float3(stand(i, s), clamp(p.y, 0.2, level_of(i, s)), 0) - p;
         float d = length(to);
         c += glow_of(i, s) * s.lit[i] * (0.25 + 0.75 * saturate(dot(n, to / max(d, 1e-3)))) / (1.0 + 5.0 * d * d);
     }
@@ -112,10 +118,10 @@ static float pores(float2 p) {
     return shade;
 }
 
-// How strongly a vial's liquid lights a spot `x` from its axis: full beside it, fading with distance. The
+// How strongly a vial's liquid lights a spot `x` from its axis, if it stands `level` high: full beside it, fading with distance. The
 // cap and neck give off nothing.
-static float near_liquid(float x, float y) {
-    float d = length(float2(max(abs(x) - R, 0.0), max(max(y - LEVEL + 0.06, 0.10 - y), 0.0)));
+static float near_liquid(float x, float y, float level) {
+    float d = length(float2(max(abs(x) - R, 0.0), max(max(y - level + 0.06, 0.10 - y), 0.0)));
     float near = saturate(1.0 - d / 0.46);
     return near * near * near;  // it is gone before the next vial or row
 }
@@ -126,9 +132,9 @@ static float3 foam(float3 o, float3 d, constant Scene &s) {
     float x = p.x - stand(i, s), y = p.y;
     float2 q = float2(abs(x), y);
     float e = cutout(q);
-    float3 c = float3(0.118, 0.123, 0.132), own = glow_of(i, s) * near_liquid(x, y), light = 0;
+    float3 c = float3(0.118, 0.123, 0.132), own = glow_of(i, s) * near_liquid(x, y, level_of(i, s)), light = 0;
     for (int j = 0; j < 4; j++) {
-        if (s.lit[j] > 0.001) light += glow_of(j, s) * s.lit[j] * near_liquid(p.x - stand(j, s), y);
+        if (s.lit[j] > 0.001) light += glow_of(j, s) * s.lit[j] * near_liquid(p.x - stand(j, s), y, level_of(j, s));
     }
     float2 n = normalize(float2((cutout(q + float2(0.004, 0)) - cutout(q - float2(0.004, 0))) * sign(x), cutout(q + float2(0, 0.004)) - cutout(q - float2(0, 0.004))) + 1e-5);
     if (e > 0) {
@@ -215,7 +221,7 @@ static float3 bubbles(int i, float3 from, float3 d, float t, constant Scene &s) 
     for (int k = 0; k < BUBBLES[kind]; k++) {
         float id = k + kind * 11.0, size = kind == ICHOR ? 0.005 + 0.007 * hash(id) : 0.006 + 0.011 * hash(id) * hash(id + 2.0), a = 6.28 * hash(id + 9.0), wide = 0.08 + 0.15 * hash(id + 1.0);
         float rise = fract(hash(id + 3.0) + (kind == ICHOR ? -0.25 * s.stir[i] : kind == ARTERIAL ? 2.0 * s.time : s.time) * (0.03 + 0.05 * hash(id + 5.0)));
-        float3 b = float3(cos(a) * wide, 0.08 + rise * (LEVEL - 0.13), sin(a) * wide);
+        float3 b = float3(cos(a) * wide, 0.08 + rise * (level_of(i, s) - 0.13), sin(a) * wide);
         float along = dot(b - from, d);
         if (along < 0 || along > t) continue;
         float f = length(from + d * along - b) / size;
@@ -322,7 +328,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thr
         o += d * t;
         if (place == LIQUID) {  // light the liquid soaks up, and the light it gives off
             float3 m = (from + o) * 0.5;
-            float y = m.y / LEVEL;
+            float y = m.y / level_of(i, s);
             float lamp = 0.30 + 0.85 * exp(-y * 2.6) + 0.30 * exp(-abs(1.0 - y) * 7.0);
             // Darker in the middle, where you look through the most of it.
             float core = smoothstep(0.15, 0.62, t);
@@ -404,7 +410,7 @@ static float3 look(float2 at, constant Scene &s, thread float &clear, thread Wet
     if (s.kind[i] >= 0 && abs(own.x) < 0.36 && own.y > -0.12 && own.y < 2.2) c = vial(own, way, i, mid, s, clear, wet);
     else c = backdrop(o, d, s);
     for (int j = 0; j < 4; j++) {  // bloom
-        float2 a = max(abs(turn(aim.xy - float2(stand(j, s), s.lift[j]), -s.tilt[j]) - float2(0, LEVEL * 0.5)) - float2(R, LEVEL * 0.5), 0.0);
+        float2 a = max(abs(turn(aim.xy - float2(stand(j, s), s.lift[j]), -s.tilt[j]) - float2(0, level_of(j, s) * 0.5)) - float2(R, level_of(j, s) * 0.5), 0.0);
         float flare = s.kind[j] == LUMINOL ? 0.6 * s.flare[j] : 0.0;
         c += glow_of(j, s) * max(s.lit[j], flare) * 0.13 * exp(-length(a) * 6.5) * (s.place == PLACE_CASE ? 0.0 : 1.0);
     }
