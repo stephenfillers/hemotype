@@ -51,13 +51,12 @@ then Bloodleaf; until it has settings of its own, it starts from theirs.
 ## Vials
 
 Every look is a vial. Four stand on the shelf, where the panel and the number shortcuts reach them, and
-the rest wait in the case, a drawer under the panel: press the red
-button on its side to pop it out, and slide it back to close it. Click a vial to try it, and drag it to
-move it.
+the rest wait in the case, a drawer in the panel: press the red button on its side to pop it out, and slide
+it back to close it. Click a vial to try it, and drag it to move it.
 
 ![Six looks: Plasma is amber, Iodine orange, Venous red, Hemocyanin blue, Biliverdin green and Eosin pink](assets/readme/looks.png)
 
-<img src="assets/readme/case.png" width="600" alt="The panel with the case slid out from under it, holding the other vials in foam">
+<img src="assets/readme/case.png" width="600" alt="The panel with the case slid out of its side, holding the other vials in foam">
 
 To add one, put it at the end of `Mode` and its tint in `look.blood`, of `VIALS` in `native/vials.h`, of
 the liquids in `native/scene.m`, and in `SLOTS` in `native/panel.m`.
