@@ -8,7 +8,7 @@ Package {
             "hemotype_*",
         ]
         macos: Link {
-            c_sources: ["native/host.m", "native/panel.m", "native/logo.m", "native/lab.m", "native/keys.m", "native/scene.m"]
+            c_sources: ["native/host.m", "native/panel.m", "native/logo.m", "native/lab.m", "native/keys.m", "native/scene.m", "native/sound.m"]
             include_dirs: ["native"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
             frameworks: ["AppKit", "Carbon", "CoreGraphics", "Metal", "QuartzCore", "ServiceManagement"]

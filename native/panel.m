@@ -9,6 +9,7 @@
 #import "keys.h"
 #import "lab.h"
 #import "scene.h"
+#import "sound.h"
 #import <ServiceManagement/ServiceManagement.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -47,6 +48,7 @@ static void refresh_all(void);
 static void place_hand(void);
 static bool case_out(void);
 static bool calm(void);
+static void play(Sound s, double loud) { if (g_shown[V_SOUNDS]) sound_play(s, loud); }
 static void fit_case(void);
 static void toggle_case(void);
 static void grab_case(NSEvent *e), pull_case(NSEvent *e), release_case(NSEvent *e);
@@ -148,12 +150,16 @@ static void move_vial(int look, double step) {
         double dt = MIN(step, part), pull = -420 * m->lean - 7.5 * m->leaning;
         if (look == g_carried) pull = -90 * m->lean - 7.5 * m->leaning;  // held by the cap, it swings wider
         m->leaning += pull * dt;
+        double was = m->lean;
         m->lean += m->leaning * dt;
+        // It is heard as it rocks back onto its base, if the pointer is still there: passing over the shelf is silent.
+        if (was * m->lean < 0 && is_near(look) && look != g_carried && m->lift <= 0 && fabs(m->leaning) > 0.3) play(SOUND_ROCK, 0.3 * fabs(m->leaning));
         if (look == g_carried && fabs(m->lean) > 0.35) { m->lean = copysign(0.35, m->lean); m->leaning = 0; }
         if (m->lift > 0 || m->falling > 0) {
             m->falling -= 16 * dt;
             m->lift += m->falling * dt;
             if (m->lift <= 0) {  // it lands, bounces a little, and the liquid takes the shock
+                if (m->falling < -0.8) play(SOUND_CLINK, -m->falling / 2.3);
                 m->sloping += (look & 1 ? 1 : -1) * m->falling * 2.2;
                 m->lift = 0;
                 m->falling = m->falling < -0.8 ? -0.28 * m->falling : 0;
@@ -646,6 +652,7 @@ static NSMenu *choices(void) {
     }
     [m addItem:NSMenuItem.separatorItem];
     add(@"Show in Screenshots and Recordings", @"", EV_SET + V_FILMED, !g_shown[V_FILMED]).state = g_shown[V_FILMED] != 0;
+    add(@"Sounds", @"", EV_SET + V_SOUNDS, !g_shown[V_SOUNDS]).state = g_shown[V_SOUNDS] != 0;
     if ([NSBundle.mainBundle.bundlePath hasSuffix:@".app"]) {  // macOS opens apps at login, not bare programs
         NSMenuItem *login = [m addItemWithTitle:@"Open at Login" action:@selector(login:) keyEquivalent:@""];
         login.target = target;
@@ -1223,6 +1230,14 @@ static void fit_case(void) {
     place_case();
 }
 
+static bool g_ajar;  // it has been far enough out to be heard shutting
+
+// The drawer is heard as it shuts, whether it rolled there or was pushed. The last few points are too slow to see.
+static void hear_shut(void) {
+    if (g_reach > SHUT + 6) g_ajar = true;
+    else if (g_ajar && g_reach < SHUT + 3) { g_ajar = false; play(SOUND_THOCK, 1.7); }
+}
+
 // Rolls the drawer to where it belongs, from wherever it is and however fast it is going.
 @interface HemotypeRoller : NSObject
 @end
@@ -1231,7 +1246,7 @@ static void fit_case(void) {
     CFTimeInterval _last;
 }
 - (void)roll {
-    if (calm()) { [self stop]; g_reach = g_case_open ? OUT : SHUT; place_case(); return; }
+    if (calm()) { [self stop]; g_reach = g_case_open ? OUT : SHUT; place_case(); hear_shut(); return; }
     if (_clock) return;
     _last = CACurrentMediaTime();
     _clock = [g_case_window.contentView displayLinkWithTarget:self selector:@selector(tick)];
@@ -1250,6 +1265,7 @@ static void fit_case(void) {
     if (there) { g_reach = MAX(SHUT, MIN(OUT, g_reach)); g_speed = 0; }
     if (there && fabs(g_reach - goal) < 0.3) { g_reach = goal; [self stop]; }
     place_case();
+    hear_shut();
 }
 @end
 static HemotypeRoller *g_roller;
@@ -1293,6 +1309,7 @@ static void hide_case(void) {
     [g_roller stop];
     g_case_open = g_pulling = false;
     g_reach = SHUT;
+    g_ajar = false;  // it goes with the panel, without a sound
     if (g_case_window) place_case();
     [g_case_window orderOut:nil];
 }
@@ -1305,7 +1322,10 @@ static void move_case(bool open) {
 
 static void toggle_case(void) {
     if (!g_case_window.visible) show_case();
-    if (!g_case_open && !case_out()) g_speed = 2400;  // a spring behind it gives it a kick
+    if (!g_case_open && !case_out()) {  // a spring behind it gives it a kick
+        g_speed = 2400;
+        play(SOUND_LATCH, 1.7);
+    }
     move_case(!g_case_open);
 }
 
@@ -1331,6 +1351,7 @@ static void pull_case(NSEvent *e) {
     g_pull_time = e.timestamp;
     g_reach = MAX(SHUT, MIN(OUT, x + g_pull_from));
     place_case();
+    hear_shut();
 }
 
 // A click opens or shuts the drawer. A pull lets it roll on to whichever end it was heading for.
@@ -1483,11 +1504,12 @@ static int g_was_on = -1;  // what Blood last sent, or -1 before the saved setti
 void hemotype_sync(const int32_t *values, size_t n) {
     @autoreleasepool {
         if (n != V_COUNT) return;
-        bool icon = g_was_on != values[V_ON];
+        bool icon = g_was_on != values[V_ON], heard = g_was_on >= 0 && values[V_SOUNDS] && !g_shown[V_SOUNDS];
         g_was_on = values[V_ON];
         memcpy(g_shown, values, sizeof g_shown);
         if (icon) g_item.button.image = bar_icon();
         hemotype_film(g_shown[V_FILMED]);
+        if (heard || (icon && g_window.visible)) play(SOUND_CLICK, 1.6);  // the switch tips, or sounds were just turned on
         if (g_window.visible) refresh_all();
     }
 }
