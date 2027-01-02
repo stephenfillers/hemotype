@@ -176,8 +176,16 @@ void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
+// Red anodized aluminium at a brightness from 0 to 1. Metal tints its own highlights, and only the brightest go pale.
+static NSColor *anodized(CGFloat v) {
+    static NSGradient *g;
+    if (!g) g = [[NSGradient alloc] initWithColorsAndLocations:rgb(0x140103), 0.0, rgb(0x5A060B), 0.25, rgb(0xB0131B), 0.50, rgb(0xEE4A48), 0.74, rgb(0xFFC9C0), 1.0, nil];
+    return [g interpolatedColorAtLocation:MAX(0, MIN(1, v))];
+}
+
 void lab_eject(NSRect r, bool left) {
-    const CGFloat radius = 4, w = NSWidth(r), h = NSHeight(r);
+    const CGFloat radius = 3, w = NSWidth(r), h = NSHeight(r), x = NSMinX(r), y = NSMinY(r);
+    const CGFloat edge = 4, tooth = 3, deep = 0.75;  // how much of the edge shows, and its knurling
     [NSGraphicsContext saveGraphicsState];
     if (!left) {  // the same, turned around
         NSAffineTransform *t = [NSAffineTransform transform];
@@ -185,37 +193,69 @@ void lab_eject(NSRect r, bool left) {
         [t scaleXBy:-1 yBy:1];
         [t concat];
     }
-    NSBezierPath *p = round_rect(r, radius);
+    // A flat slab. The knurling nicks the outline of its outer edge.
+    const int teeth = (int)((h - 2 * radius - 2) / tooth);
+    const CGFloat first = NSMidY(r) - teeth * tooth / 2;
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(x + w, y)];
+    [p lineToPoint:NSMakePoint(x + radius, y)];
+    [p curveToPoint:NSMakePoint(x, y + radius) controlPoint1:NSMakePoint(x + radius * 0.45, y) controlPoint2:NSMakePoint(x, y + radius * 0.45)];
+    for (int i = 0; i <= teeth; i++) {
+        [p lineToPoint:NSMakePoint(x + deep, first + i * tooth)];
+        if (i < teeth) [p lineToPoint:NSMakePoint(x, first + (i + 0.5) * tooth)];
+    }
+    [p lineToPoint:NSMakePoint(x, y + h - radius)];
+    [p curveToPoint:NSMakePoint(x + radius, y + h) controlPoint1:NSMakePoint(x, y + h - radius * 0.45) controlPoint2:NSMakePoint(x + radius * 0.45, y + h)];
+    [p lineToPoint:NSMakePoint(x + w, y + h)];
+    [p closePath];
     [NSGraphicsContext saveGraphicsState];
     NSShadow *s = [NSShadow new];
     s.shadowBlurRadius = 5;
     s.shadowOffset = NSMakeSize(0, -2);
     s.shadowColor = [NSColor colorWithWhite:0 alpha:0.75];
     [s set];
-    [rgb(0x5A070B) set];
+    [anodized(0.1) set];
     [p fill];
     [NSGraphicsContext restoreGraphicsState];
-    // Deep red plastic, rounded from its outer edge to where it goes into the drawer.
-    NSGradient *body = [[NSGradient alloc] initWithColorsAndLocations:rgb(0x7A080E), 0.0, rgb(0xC9181E), 0.16, rgb(0xAE0F16), 0.42, rgb(0x7A080E), 0.72, rgb(0x3E0306), 1.0, nil];
-    [body drawInBezierPath:p angle:0];
+    [NSGraphicsContext saveGraphicsState];
     [p addClip];
-    [[[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithWhite:1 alpha:0.10], 0.0, [NSColor colorWithWhite:1 alpha:0], 0.25,
-        [NSColor colorWithWhite:0 alpha:0], 0.55, [NSColor colorWithWhite:0 alpha:0.38], 1.0, nil] drawInRect:r angle:90];  // the light is above
-    // Ribs for the thumb, each a groove with light on its lower lip.
-    for (int i = -2; i <= 2; i++) {
-        CGFloat y = NSMidY(r) + i * 4.5;
-        fill(NSMakeRect(NSMinX(r) + 2, y - 0.75, w, 1.5), 0.75, [NSColor colorWithWhite:0 alpha:0.42]);
-        fill(NSMakeRect(NSMinX(r) + 2, y + 0.75, w, 0.75), 0.3, [rgb(0xFF8A80) colorWithAlphaComponent:0.50]);
+    // The edge turns away from the eye, so it is darker, and its pyramids are seen from the side: narrow, in two rows.
+    [[[NSGradient alloc] initWithStartingColor:anodized(0.22) endingColor:anodized(0.10)] drawInRect:r angle:90];
+    for (int row = 0; row < 2; row++) for (int i = 0; i <= teeth; i++) {
+        CGFloat wide = row ? 2.6 : 2, mid = x + (row ? 2.6 : 0.9), at = first + (i + (row ? 0 : 0.5)) * tooth;
+        CGFloat base = (row ? 0.52 : 0.44) - 0.14 * (at - y) / h, half = tooth / 2;
+        for (int low = 0; low < 2; low++) {  // the upper side faces the light
+            NSBezierPath *f = [NSBezierPath bezierPath];
+            [f moveToPoint:NSMakePoint(mid - wide / 2, at)];
+            [f lineToPoint:NSMakePoint(mid, at + (low ? half : -half))];
+            [f lineToPoint:NSMakePoint(mid + wide / 2, at)];
+            [f closePath];
+            [anodized(base + (low ? -0.22 : 0.24)) set];
+            [f fill];
+        }
     }
-    // Gloss: a soft lamp down its length, broken by the ribs.
-    NSGradient *gloss = [[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithWhite:1 alpha:0.75], 0.0, [NSColor colorWithWhite:1 alpha:0.30], 0.7, [NSColor colorWithWhite:1 alpha:0.05], 1.0, nil];
-    [gloss drawInBezierPath:round_rect(NSMakeRect(NSMinX(r) + 2.6, NSMinY(r) + 4, 1.5, h / 2 - 16), 0.75) angle:90];
-    [gloss drawInBezierPath:round_rect(NSMakeRect(NSMinX(r) + 2.6, NSMidY(r) + 13, 1.2, h / 2 - 20), 0.6) angle:90];
-    NSBezierPath *rim = round_rect(NSInsetRect(r, 0.5, 0.5), radius - 0.5);
-    rim.lineWidth = 0.75;
-    [[rgb(0xFF9A90) colorWithAlphaComponent:0.35] set];
-    [rim stroke];
-    lab_rub(r, radius, NSMakePoint(NSMinX(r), NSMidY(r) + 4), 16, 0.35);  // thumbs have worn its outer edge
+    // The face: flat, so it mirrors what is around it in broad bands: the lamp above, the dark room, and a little of the desk.
+    NSRect face = NSMakeRect(x + edge, y + 1, w, h - 2);
+    NSBezierPath *front = round_rect(face, radius - 1);
+    [[[NSGradient alloc] initWithColorsAndLocations:anodized(0.60), 0.0, anodized(0.80), 0.16, anodized(0.58), 0.34, anodized(0.38), 0.58, anodized(0.50), 0.80, anodized(0.34), 1.0, nil] drawInBezierPath:front angle:90];
+    [NSGraphicsContext saveGraphicsState];
+    [front addClip];
+    uint32_t grain = 1854;  // brushed along its length
+    for (CGFloat i = 0; i < w - edge; i += 0.5) for (CGFloat at = 0; at < h;) {
+        grain = grain * 1664525 + 1013904223;
+        CGFloat run = 6 + (grain >> 24) / 10.0, tone = ((grain >> 12) & 255) / 255.0 - 0.5;
+        fill(NSMakeRect(NSMinX(face) + i, y + at, 0.5, run), 0, [NSColor colorWithWhite:tone > 0 ? 1 : 0 alpha:fabs(tone) * 0.16]);
+        at += run;
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    // The bevel around the face is cut after the color, so it is the brightest line on it.
+    fill(NSMakeRect(NSMinX(face), y + 2.5, 0.75, h - 5), 0.3, [anodized(0.92) colorWithAlphaComponent:0.85]);
+    fill(NSMakeRect(NSMinX(face) + 1, y + 0.75, w, 0.75), 0, [anodized(1) colorWithAlphaComponent:0.85]);
+    fill(NSMakeRect(NSMinX(face) + 0.5, y + h - 1.5, w, 1.5), 0, [NSColor colorWithWhite:0 alpha:0.45]);
+    [NSGraphicsContext restoreGraphicsState];
+    p.lineWidth = 0.5;
+    [[NSColor colorWithWhite:0 alpha:0.55] set];
+    [p stroke];
     [NSGraphicsContext restoreGraphicsState];
 }
 
