@@ -13,6 +13,7 @@ static Report g_queue[64];
 static uint32_t g_head, g_tail;
 static int32_t g_value;
 static NSMutableArray<NSPanel *> *g_panels;  // one HemotypeSheet per display
+static uint32_t g_drain;
 static bool g_filmed;  // screenshots and recordings show the sheet
 static NSColor *g_pattern;
 static NSData *g_dither;
@@ -99,7 +100,7 @@ static id matrix_filter(Matrix m) {
 
 // The shades and the tint they end up with: red, green and blue for white, then how far black is raised.
 static NSData *g_curve;
-static float g_tint[4];
+static float g_tint[4];  // as shown now, which may be on its way to another
 
 // Turns each gray level into its tinted shade. With `only` from 0 to 2, just that channel's part.
 static id shade_filter(int only, CGColorSpaceRef space) {
@@ -143,6 +144,7 @@ static HemotypeSheet *make_sheet(NSRect frame) {
     p.hasShadow = NO;
     p.hidesOnDeactivate = NO;
     p.ignoresMouseEvents = YES;
+    p.animationBehavior = NSWindowAnimationBehaviorNone;  // it has its own fade
     p.sharingType = g_filmed ? NSWindowSharingReadOnly : NSWindowSharingNone;
     p.level = SHEET_LEVEL;
     p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
@@ -246,7 +248,20 @@ static void follow_workspace(void) {
     }
 }
 
+// The sheet fades in and out, and from one tint to the next. Sheets on their way out stay until they can't be seen.
+static const double FADE = 0.5;
+static NSTimer *g_fader;
+static double g_fade_start, g_alpha, g_alpha_from, g_alpha_to;
+static float g_tint_from[4], g_tint_to[4];
+
+static void stop_fade(void) {
+    [g_fader invalidate];
+    g_fader = nil;
+}
+
 static void close_panels(void) {
+    stop_fade();
+    g_alpha = 0;
     for (NSPanel *p in g_panels) [p orderOut:nil];
     [g_panels removeAllObjects];
 }
@@ -359,23 +374,66 @@ static bool sheets_fit(void) {
     return true;
 }
 
-bool hemotype_cover(uint32_t drain, uint32_t grain, float mix, const float *curve, size_t levels, const float *tint, size_t parts) {
+static void step_fade(void) {
+    double t = MIN(1, (CACurrentMediaTime() - g_fade_start) / FADE), part = t * t * (3 - 2 * t);
+    g_alpha = g_alpha_from + (g_alpha_to - g_alpha_from) * part;
+    bool tinting = memcmp(g_tint, g_tint_to, sizeof g_tint) != 0;
+    for (int i = 0; i < 4; i++) g_tint[i] = t < 1 ? g_tint_from[i] + (g_tint_to[i] - g_tint_from[i]) * (float)part : g_tint_to[i];
+    [CATransaction begin];
+    CATransaction.disableActions = YES;  // or macOS would ease each step again
+    for (NSPanel *p in g_panels) {
+        p.alphaValue = g_alpha;
+        if (tinting) finish_sheet((HemotypeSheet *)p, g_drain);
+    }
+    [CATransaction commit];
+    if (t < 1) return;
+    stop_fade();
+    if (g_alpha_to == 0) close_panels();
+}
+
+// Heads for an opacity and for `g_tint_to`, from wherever they are now.
+static void fade_to(double alpha) {
+    stop_fade();
+    g_fade_start = CACurrentMediaTime();
+    g_alpha_from = g_alpha;
+    g_alpha_to = alpha;
+    memcpy(g_tint_from, g_tint, sizeof g_tint);
+    g_fader = [NSTimer timerWithTimeInterval:1 / 120.0 repeats:YES block:^(NSTimer *t) { (void)t; step_fade(); }];
+    [NSRunLoop.mainRunLoop addTimer:g_fader forMode:NSRunLoopCommonModes];  // menus and drags don't hold it up
+}
+
+bool hemotype_cover(uint32_t drain, uint32_t grain, float mix, const float *curve, size_t levels, const float *tint, size_t parts, bool fade) {
     @autoreleasepool {
         if (parts != 4) return false;
-        memcpy(g_tint, tint, sizeof g_tint);
+        bool bare = g_panels.count == 0;
+        memcpy(g_tint_to, tint, sizeof g_tint_to);
+        if (!fade || bare) memcpy(g_tint, tint, sizeof g_tint);  // there is no last tint to come from
+        if (!fade) memcpy(g_tint_from, tint, sizeof g_tint_from);
+        g_drain = drain;
         g_curve = [NSData dataWithBytes:curve length:levels * sizeof *curve];
         if (!g_panels || !g_pattern || (mix > 0 && !g_dither)) return false;
         // Sheets that still fit are adjusted in place: taking them down would flash color.
         if (!sheets_fit()) {
+            double was = g_alpha;
             close_panels();
+            g_alpha = was;
             for (NSScreen *screen in NSScreen.screens) [g_panels addObject:make_sheet(screen.frame)];
         }
         for (NSPanel *p in g_panels) {
             if (!adjust_sheet((HemotypeSheet *)p, drain, grain, mix)) { close_panels(); return false; }
+            p.alphaValue = fade || g_fader ? g_alpha : 1;
             [p orderFrontRegardless];
         }
+        if (fade) fade_to(1);
+        else if (!g_fader) g_alpha = 1;
         return g_panels.count > 0;
     }
 }
 
-void hemotype_uncover(void) { @autoreleasepool { close_panels(); } }
+void hemotype_uncover(bool fade) {
+    @autoreleasepool {
+        if (!fade || g_panels.count == 0) { close_panels(); return; }
+        memcpy(g_tint_to, g_tint, sizeof g_tint_to);
+        fade_to(0);
+    }
+}

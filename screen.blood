@@ -13,9 +13,11 @@ pub service Screen {
     /// Hands over the dither pattern, replacing the last one.
     fn load_dither(tile: [u8], side: u64) -> bool
     /// Covers every display with a click-through sheet that does this to whatever is under it. Calling
-    /// again adjusts the same sheet. Hemotype's own panel sits above it.
-    fn cover(s: Sheet) -> bool
-    fn uncover()
+    /// again adjusts the same sheet. Hemotype's own panel sits above it. With `fade`, it soaks in over a
+    /// moment, from the bare screen or from the last tint; otherwise it's there at once.
+    fn cover(s: Sheet, fade: bool) -> bool
+    /// Takes the sheet away: at once, or with `fade`, while the app goes on running.
+    fn uncover(fade: bool)
     /// Shows these numbers (see `Settings.numbers`) on the panel and the menu bar icon.
     fn sync(numbers: Vec<i32>)
     /// Waits up to `ms` for something to happen.
@@ -27,10 +29,10 @@ priv extern service Host {
     fn deadman(seconds: u32) = "hemotype_deadman"
     fn load_grain(tile: [u8], side: u32) -> bool = "hemotype_load_grain"
     fn load_dither(tile: [u8], side: u32) -> bool = "hemotype_load_dither"
-    fn cover(drain: u32, grain: u32, mix: f32, curve: [f32], tint: [f32]) -> bool = "hemotype_cover"
+    fn cover(drain: u32, grain: u32, mix: f32, curve: [f32], tint: [f32], fade: bool) -> bool = "hemotype_cover"
     fn sync(numbers: [i32]) = "hemotype_sync"
     fn value() -> i32 = "hemotype_value"
-    fn uncover() = "hemotype_uncover"
+    fn uncover(fade: bool) = "hemotype_uncover"
     fn poll(ms: u32) -> i32 = "hemotype_poll"
 }
 
@@ -40,12 +42,12 @@ pub layer Screen.Live: Screen needs { Host } {
     fn tile_side() -> u64 { TILE }
     fn load_grain(tile: [u8], side: u64) -> bool { Host.load_grain(tile, side.to_u32()) }
     fn load_dither(tile: [u8], side: u64) -> bool { Host.load_dither(tile, side.to_u32()) }
-    fn cover(s: Sheet) -> bool {
+    fn cover(s: Sheet, fade: bool) -> bool {
         let tint: Vec<f32> = [s.tint.r, s.tint.g, s.tint.b, s.tint.lift]
-        Host.cover(s.drain.to_u32(), s.grain.to_u32(), s.mix, s.curve, tint)
+        Host.cover(s.drain.to_u32(), s.grain.to_u32(), s.mix, s.curve, tint, fade)
     }
     fn sync(numbers: Vec<i32>) { Host.sync(numbers) }
-    fn uncover() { Host.uncover() }
+    fn uncover(fade: bool) { Host.uncover(fade) }
     fn poll(ms: u32) -> Event {
         let code = Host.poll(ms)
         event_of(code, Host.value())

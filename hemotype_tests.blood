@@ -5,6 +5,8 @@ struct FakeState {
     at: u64
     covers: u64
     covered: bool
+    fades: u64
+    sudden: bool  // the last uncover was at once
     drain: u64
     grain: u64
     mix: f32
@@ -24,7 +26,7 @@ service FakeControl {
 
 fn fake(move script: Vec<Event>) -> FakeState {
     FakeState {
-        script, at: 0, covers: 0, covered: false, drain: 0, grain: 0, mix: 0.0, dithers: 0
+        script, at: 0, covers: 0, covered: false, fades: 0, sudden: false, drain: 0, grain: 0, mix: 0.0, dithers: 0
         deadman: 0, deadman_set: 0, open_ok: true, cover_ok: true, stop_at: 0, polls: 0, numbers: []
     }
 }
@@ -49,17 +51,23 @@ layer Screen.Fake(move init: FakeState): Screen, FakeControl needs { std.sys.Fs 
         state.with_mutex { mut s => s.dithers += 1 }
         tile.len() == side * side * 4
     }
-    fn cover(c: Sheet) -> bool {
+    fn cover(c: Sheet, fade: bool) -> bool {
         state.with_mutex { mut s =>
             s.mix = c.mix
             s.covers += 1
+            if fade { s.fades += 1 }
             s.covered = true
             s.drain = c.drain
             s.grain = c.grain
             s.cover_ok
         }
     }
-    fn uncover() { state.with_mutex { mut s => s.covered = false } }
+    fn uncover(fade: bool) {
+        state.with_mutex { mut s =>
+            s.covered = false
+            s.sudden = !fade
+        }
+    }
     fn sync(numbers: Vec<i32>) { state.with_mutex { mut s => s.numbers = numbers.clone() } }
     fn poll(_ms: u32) -> Event {
         let stop = state.with_mutex { mut s =>
@@ -78,7 +86,7 @@ layer Screen.Fake(move init: FakeState): Screen, FakeControl needs { std.sys.Fs 
 }
 
 fn assert_restored(s: FakeState) needs { std.test.Asserts } {
-    assert !s.covered
+    assert !s.covered && s.sudden
 }
 
 fn lit() -> Settings { Settings { on: true } }
@@ -147,6 +155,8 @@ test "each change touches only what it has to" {
         let s = FakeControl.look()
         // One for the first look, six for the changes and one for the displays; confirming needs none.
         assert s.covers == 8
+        // Turning it on and picking a look fade in; sliders and a change of displays don't wait.
+        assert s.fades == 2
         assert s.dithers == 2 && s.mix == 0.0
         assert s.grain == 80 && s.drain == 40
         let saved = load_settings("/p")

@@ -17,7 +17,7 @@ priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
 /// Nothing this does outlives the process, so there's no saved state to lose.
 priv fn apply(want: Settings, shown: Settings, fresh: bool) -> bool needs { Screen } {
     if !want.on {
-        if shown.on { Screen.uncover() }
+        if shown.on { Screen.uncover(true) }
         return true
     }
     let first = fresh || !shown.on
@@ -27,7 +27,8 @@ priv fn apply(want: Settings, shown: Settings, fresh: bool) -> bool needs { Scre
     }
     let next = sheet(want)
     if !first && !pattern && next == sheet(shown) { return true }
-    Screen.cover(next)
+    // Sliders answer at once. Turning it on or changing the look is a bigger step, so it's eased.
+    Screen.cover(next, !shown.on || want.mode != shown.mode)
 }
 
 /// The local time of day in minutes, or noon if the time zone can't be read.
@@ -62,7 +63,7 @@ pub fn run(start: Settings, once: bool, dir: str) -> Outcome needs { Screen, std
         return .Failed
     }
     std.sys.write_text(pid_path(dir), "${std.os.current_pid()}")?
-    defer Screen.uncover()
+    defer Screen.uncover(false)
     let side = Screen.tile_side()
     if !Screen.load_grain(grain_tile(side), side) {
         say("hemotype: couldn't make the grain")
