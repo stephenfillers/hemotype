@@ -23,15 +23,26 @@ Without Homebrew, download the zip from the
 [latest release](https://github.com/stephenfillers/hemotype/releases/latest), unzip it and drag Hemotype to
 Applications. To update, do the same with the newer one.
 
-Hemotype isn't signed with an Apple developer certificate, so macOS blocks it the first time. Open it once,
-then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
-
 It uses parts of macOS that Apple doesn't document, so a macOS update could break it. If the screen ever gets
 stuck, `hemotype reset` puts it back to normal. Without Homebrew, that's
 `/Applications/Hemotype.app/Contents/MacOS/hemotype reset`.
 
 To remove it, with its settings: `brew uninstall --zap --cask hemotype`. Without Homebrew, quit it, then delete
 the app and `~/Library/Application Support/Hemotype`.
+
+## First launch
+
+macOS blocks Hemotype the first time, because it isn't signed with a paid Apple developer certificate. To allow it:
+
+1. Open Hemotype from Applications. macOS says it can't check the app. Choose **Done**, not **Move to Trash**.
+2. Open **System Settings > Privacy & Security** and scroll down to **Security**.
+3. Next to the message about Hemotype, choose **Open Anyway**, and confirm with your password or Touch ID.
+
+macOS may ask again after an update.
+
+Hemotype has no window or Dock icon: look for the vial in the menu bar, and click it. The first time you turn it
+on, choose **Keep this look** within 30 seconds, or the screen goes back to normal by itself. That's in case you
+can't read it. It only asks once.
 
 ## Build it yourself
 
