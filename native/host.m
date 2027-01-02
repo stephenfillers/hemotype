@@ -228,6 +228,24 @@ void hemotype_film(bool shown) {
     for (NSPanel *p in g_panels) p.sharingType = shown ? NSWindowSharingReadOnly : NSWindowSharingNone;
 }
 
+// macOS can forget that a hidden window belongs on every workspace. Then it opens out of sight, on the one it was
+// last on. Asking for the same behavior again does nothing, so this asks for another first.
+void hemotype_rejoin(NSWindow *w) {
+    NSWindowCollectionBehavior stays = w.collectionBehavior;
+    w.collectionBehavior = NSWindowCollectionBehaviorDefault;
+    w.collectionBehavior = stays;
+}
+
+// After a change of workspace, brings along any window that was left behind.
+static void follow_workspace(void) {
+    for (NSWindow *w in NSApp.windows) {
+        if (w.visible && !w.onActiveSpace && w.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) {
+            hemotype_rejoin(w);
+            [w orderFrontRegardless];
+        }
+    }
+}
+
 static void close_panels(void) {
     for (NSPanel *p in g_panels) [p orderOut:nil];
     [g_panels removeAllObjects];
@@ -254,6 +272,11 @@ bool hemotype_open(void) {
             addObserverForName:NSWorkspaceDidWakeNotification
                         object:nil queue:nil
                     usingBlock:^(NSNotification *n) { (void)n; hemotype_push(EV_DISPLAYS, 0); }];
+
+        [NSWorkspace.sharedWorkspace.notificationCenter
+            addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+                        object:nil queue:nil
+                    usingBlock:^(NSNotification *n) { (void)n; follow_workspace(); }];
 
         EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
         if (InstallApplicationEventHandler(on_hotkey, 1, &spec, NULL, NULL) != noErr) return false;

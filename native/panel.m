@@ -352,6 +352,7 @@ static void carry(int look, NSPoint at) {
     g_hand_at = at;
     if (g_hand.visible) return;  // it catches up with the pointer on its next frame
     place_hand();
+    hemotype_rejoin(g_hand);
     [g_hand orderFrontRegardless];
     [(HemotypeScene *)g_hand.contentView follow];
 }
@@ -1202,6 +1203,7 @@ static void show_case(void) {
     g_case.needsDisplay = YES;  // it may have changed sides
     [(HemotypePanelView *)g_content open].needsDisplay = YES;
     fit_case();
+    hemotype_rejoin(g_case_window);
     [g_case_window orderWindow:NSWindowBelow relativeTo:g_window.windowNumber];
 }
 
@@ -1305,6 +1307,7 @@ static void open_panel(void) {
     CGFloat x = MIN(MAX(NSMidX(b) - WIDTH / 2.0, NSMinX(room) + 8), NSMaxX(room) - WIDTH - 8);
     [(HemotypePanelView *)view refresh];
     [g_window setFrameTopLeftPoint:NSMakePoint(x, NSMinY(b) - 1)];
+    hemotype_rejoin(g_window);
     [g_window makeKeyAndOrderFront:nil];
     show_case();
     [(HemotypePanelView *)view refresh];  // now that it shows, the vials can move

@@ -22,6 +22,7 @@ enum { SHEET_LEVEL = 501, DRAWER_LEVEL, PANEL_LEVEL };
 
 void hemotype_push(int32_t code, int32_t value);
 
+void hemotype_rejoin(NSWindow *w);  // puts a window back on every workspace
 void hemotype_film(bool shown);  // whether screenshots and recordings show the sheet
 void hemotype_menu_open(void);
 NSView *hemotype_panel_view(void);
