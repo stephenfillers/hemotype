@@ -26,6 +26,8 @@ void lab_case(NSBezierPath *card);
 void lab_meter(NSRect r, CGFloat part, NSColor *color);
 // The case is a steel drawer. A bar of it, lit from above, or from the left if `upright`.
 void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright);
+// The red plastic button on the drawer's front. It sticks out to the left if `left`.
+void lab_eject(NSRect r, bool left);
 // A hole or groove pressed into metal.
 void lab_recess(NSRect r, CGFloat radius);
 // The drawer's body, with the plate for the label at `plate`.
@@ -36,8 +38,8 @@ void lab_well(NSRect r, CGFloat radius);
 void lab_bevel(NSRect r, CGFloat radius);
 // The base that the drawer runs on and the panel is fixed over.
 void lab_base(NSRect r, CGFloat radius);
-// A slit cut across the side of something: dark, with light on its lower lip.
-void lab_slit(NSRect r);
+// The side of the panel's thick body, seen from the front: it runs back from the slab `front` to the larger `back`.
+void lab_wall(NSRect front, CGFloat radius, NSRect back, CGFloat wider);
 // Wear. Every mark is placed by hand, where hands and metal would meet: `lines` hairlines side by side, slanted `turn`
 // degrees, and paint rubbed off the rim of `r` down to bare metal, `reach` to each side of `at`.
 void lab_scuff(NSPoint at, CGFloat turn, CGFloat length, int lines, CGFloat strength);

@@ -51,8 +51,9 @@ then Bloodleaf; until it has settings of its own, it starts from theirs.
 ## Vials
 
 Every look is a vial. Four stand on the shelf, where the panel and the number shortcuts reach them, and
-the rest wait in the case, a drawer under the panel: press **Vial case**. Click a
-vial to try it, and drag it to move it.
+the rest wait in the case, a drawer under the panel: press the red
+button on its side to pop it out, and slide it back to close it. Click a vial to try it, and drag it to
+move it.
 
 ![Six looks: Plasma is amber, Iodine orange, Venous red, Hemocyanin blue, Biliverdin green and Eosin pink](assets/readme/looks.png)
 

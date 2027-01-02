@@ -176,6 +176,49 @@ void lab_steel(NSRect r, CGFloat radius, CGFloat bright, bool upright) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
+void lab_eject(NSRect r, bool left) {
+    const CGFloat radius = 4, w = NSWidth(r), h = NSHeight(r);
+    [NSGraphicsContext saveGraphicsState];
+    if (!left) {  // the same, turned around
+        NSAffineTransform *t = [NSAffineTransform transform];
+        [t translateXBy:2 * NSMidX(r) yBy:0];
+        [t scaleXBy:-1 yBy:1];
+        [t concat];
+    }
+    NSBezierPath *p = round_rect(r, radius);
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *s = [NSShadow new];
+    s.shadowBlurRadius = 5;
+    s.shadowOffset = NSMakeSize(0, -2);
+    s.shadowColor = [NSColor colorWithWhite:0 alpha:0.75];
+    [s set];
+    [rgb(0x5A070B) set];
+    [p fill];
+    [NSGraphicsContext restoreGraphicsState];
+    // Deep red plastic, rounded from its outer edge to where it goes into the drawer.
+    NSGradient *body = [[NSGradient alloc] initWithColorsAndLocations:rgb(0x7A080E), 0.0, rgb(0xC9181E), 0.16, rgb(0xAE0F16), 0.42, rgb(0x7A080E), 0.72, rgb(0x3E0306), 1.0, nil];
+    [body drawInBezierPath:p angle:0];
+    [p addClip];
+    [[[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithWhite:1 alpha:0.10], 0.0, [NSColor colorWithWhite:1 alpha:0], 0.25,
+        [NSColor colorWithWhite:0 alpha:0], 0.55, [NSColor colorWithWhite:0 alpha:0.38], 1.0, nil] drawInRect:r angle:90];  // the light is above
+    // Ribs for the thumb, each a groove with light on its lower lip.
+    for (int i = -2; i <= 2; i++) {
+        CGFloat y = NSMidY(r) + i * 4.5;
+        fill(NSMakeRect(NSMinX(r) + 2, y - 0.75, w, 1.5), 0.75, [NSColor colorWithWhite:0 alpha:0.42]);
+        fill(NSMakeRect(NSMinX(r) + 2, y + 0.75, w, 0.75), 0.3, [rgb(0xFF8A80) colorWithAlphaComponent:0.50]);
+    }
+    // Gloss: a soft lamp down its length, broken by the ribs.
+    NSGradient *gloss = [[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithWhite:1 alpha:0.75], 0.0, [NSColor colorWithWhite:1 alpha:0.30], 0.7, [NSColor colorWithWhite:1 alpha:0.05], 1.0, nil];
+    [gloss drawInBezierPath:round_rect(NSMakeRect(NSMinX(r) + 2.6, NSMinY(r) + 4, 1.5, h / 2 - 16), 0.75) angle:90];
+    [gloss drawInBezierPath:round_rect(NSMakeRect(NSMinX(r) + 2.6, NSMidY(r) + 13, 1.2, h / 2 - 20), 0.6) angle:90];
+    NSBezierPath *rim = round_rect(NSInsetRect(r, 0.5, 0.5), radius - 0.5);
+    rim.lineWidth = 0.75;
+    [[rgb(0xFF9A90) colorWithAlphaComponent:0.35] set];
+    [rim stroke];
+    lab_rub(r, radius, NSMakePoint(NSMinX(r), NSMidY(r) + 4), 16, 0.35);  // thumbs have worn its outer edge
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 void lab_recess(NSRect r, CGFloat radius) {
     fill(NSOffsetRect(r, 0, 0.75), radius, lab_ink(0.28));  // its lower edge catches the light
     fill(r, radius, rgb(0x07080A));
@@ -292,7 +335,31 @@ void lab_rub(NSRect r, CGFloat radius, NSPoint at, CGFloat reach, CGFloat streng
     }
 }
 
-void lab_slit(NSRect r) {
-    fill(NSMakeRect(NSMinX(r), NSMaxY(r), NSWidth(r), 0.75), 0, lab_ink(0.42));
-    fill(r, 0, rgb(0x030404));
+void lab_wall(NSRect front, CGFloat radius, NSRect back, CGFloat wider) {
+    NSBezierPath *(^ring)(CGFloat) = ^(CGFloat t) {  // the body's outline, `t` of the way back
+        CGFloat (^mix)(CGFloat, CGFloat) = ^(CGFloat a, CGFloat b) { return a + (b - a) * t; };
+        CGFloat x = mix(NSMinX(front), NSMinX(back)), y = mix(NSMinY(front), NSMinY(back));
+        return round_rect(NSMakeRect(x, y, mix(NSMaxX(front), NSMaxX(back)) - x, mix(NSMaxY(front), NSMaxY(back)) - y), mix(radius, wider));
+    };
+    // Painted from the back to the front, each step a little lighter: it falls away into the dark.
+    const int steps = 40;
+    for (int i = steps; i >= 0; i--) {
+        CGFloat t = i / (CGFloat)steps, v = 0.30 - 0.15 * t;
+        if (t < 0.07) v = 0.46;  // the front edge is cut, and catches the light
+        NSColor *(^tone)(CGFloat) = ^(CGFloat k) { return [NSColor colorWithSRGBRed:v * k green:v * k * 1.03 blue:v * k * 1.08 alpha:1]; };
+        NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:tone(1.9), 0.0, tone(1.1), 0.04, tone(1.0), 0.5, tone(0.85), 0.95, tone(0.55), 1.0, nil];
+        [g drawInBezierPath:ring(t) angle:90];
+    }
+    // The seam where the two halves of the body meet.
+    NSBezierPath *seam = ring(0.62), *lip = ring(0.69);
+    seam.lineWidth = 1;
+    [[NSColor colorWithWhite:0 alpha:0.7] set];
+    [seam stroke];
+    lip.lineWidth = 0.5;
+    [lab_ink(0.20) set];
+    [lip stroke];
+    NSBezierPath *end = ring(1);
+    end.lineWidth = 1;
+    [[NSColor colorWithWhite:0 alpha:0.8] set];
+    [end stroke];
 }
