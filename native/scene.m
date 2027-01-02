@@ -7,7 +7,7 @@ static NSString *const SHADER = @R"(
 #include <metal_stdlib>
 using namespace metal;
 
-struct Scene { float width, height, floor, pitch; int kind[4]; int place; float lit[4], tilt[4], slope[4], ripple[4], stir[4], flare[4], lift[4]; int samples; float time, spread, shift, down, top, bottom; };
+struct Scene { float width, height, floor, pitch; int kind[4]; int place; float lit[4], wake[4], tilt[4], slope[4], ripple[4], stir[4], flare[4], lift[4]; int samples; float time, spread, shift, down, top, bottom; };
 
 constant float R = 0.33, WALL = 0.034;
 constant float3 ROOM = float3(0.051, 0.059, 0.067);
@@ -70,6 +70,9 @@ static float surface(float2 p, int i, constant Scene &s) {
 
 // The color of the vial in place `i`, black if there is none.
 static float3 glow_of(int i, constant Scene &s) { return s.kind[i] < 0 ? float3(0) : GLOWS[s.kind[i]]; }
+
+// How bright a vial's own liquid is, whether it glows or is only lit from behind.
+static float bright_of(int i, constant Scene &s) { return max(s.lit[i], s.wake[i]); }
 
 // What glass and metal reflect: a dark room, a tall softbox each side and a faint ceiling.
 static float3 studio(float3 d) {
@@ -227,17 +230,17 @@ static float3 bubbles(int i, float3 from, float3 d, float t, constant Scene &s) 
         float f = length(from + d * along - b) / size;
         if (kind == ICHOR) {  // leaf gold, which flashes as it turns
             float flash = pow(0.5 + 0.5 * sin(s.stir[i] * (0.8 + 1.6 * hash(id + 7.0)) + 6.28 * hash(id + 4.0)), 4.0);
-            color += float3(1.0, 0.86, 0.45) * (0.10 + (0.5 + 0.6 * s.lit[i]) * flash) * smoothstep(1.0, 0.5, f);
+            color += float3(1.0, 0.86, 0.45) * (0.10 + (0.5 + 0.6 * bright_of(i, s)) * flash) * smoothstep(1.0, 0.5, f);
             continue;
         }
-        color += bright * (0.25 + 0.4 * s.lit[i]) * smoothstep(1.0, 0.8, f) * smoothstep(0.35, 0.95, f);
+        color += bright * (0.25 + 0.4 * bright_of(i, s)) * smoothstep(1.0, 0.8, f) * smoothstep(0.35, 0.95, f);
     }
     return color;
 }
 
 // The light of the liquid, whose color is `body` in even light and `lamp` strong, where `cloud` is its mixture.
 static float3 shine_of(int i, float3 body, float weight, float lamp, float cloud, constant Scene &s) {
-    float lit = s.lit[i], flare = s.kind[i] == LUMINOL ? s.flare[i] : 0.0;
+    float lit = bright_of(i, s), flare = s.kind[i] == LUMINOL ? s.flare[i] : 0.0;
     float3 light = mix(body * cloud, mix(glow_of(i, s), float3(1), 0.4) * weight, lit * 0.55 * smoothstep(0.85, 1.25, lamp * cloud));
     return light * mix(0.42 + 0.5 * flare, 1.18, lit);
 }
@@ -250,7 +253,7 @@ static float3 mirror(float3 d, float3 n, int i, constant Scene &s) {
     float3 r = reflect(d, n);
     float band = 0.30 * exp(-pow((atan2(n.x, max(n.z, 0.0) + 1e-3) + 0.15) * 2.6, 2.0));
     float3 c = studio(r) * 0.55 + float3(0.9, 0.95, 1.0) * (band + 0.10 + 0.16 * saturate(r.y));
-    return c * mix(0.55, 1.25, s.lit[i]) + glow_of(i, s) * s.lit[i] * 0.16;
+    return c * mix(0.55, 1.25, bright_of(i, s)) + glow_of(i, s) * s.lit[i] * 0.16;
 }
 
 // Wear on a cap and its metal: fine marks, in other places on every vial. 0 to 1.
@@ -295,7 +298,7 @@ static float3 vial(float3 o, float3 d, int i, float3 mid, constant Scene &s, thr
     enum Place { ROOM_AIR, GLASS, LIQUID, AIR };
     constexpr float EPS = 0.0008;
     const int kind = s.kind[i];
-    float lit = s.lit[i];
+    float lit = bright_of(i, s);
     clear = 0;
     float3 color = 0, left = 1;
     int place = ROOM_AIR;

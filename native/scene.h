@@ -12,7 +12,8 @@ typedef struct {
     float pitch;          // the distance between vials; everything scales with it
     int kind[4];          // which vial stands in each place (see vials.h), or -1 for none
     int place;            // PLACE_*
-    float lit[4];         // how brightly each vial glows, 0 to 1
+    float lit[4];         // how brightly each vial glows, 0 to 1, and lights what is around it
+    float wake[4];        // how brightly its liquid shows without that, as if lit from behind, 0 to 1
     float tilt[4];        // how far each vial leans, in radians
     float slope[4];       // how steeply its liquid stands against the vial
     float ripple[4];      // how high the waves on it are

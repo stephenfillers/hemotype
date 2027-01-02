@@ -118,10 +118,19 @@ static bool g_rendered = true;  // whether this Mac can draw the 3D vials
 
 // A vial's motion: how far it leans, how steeply its liquid stands, how high it is off its base, and how
 // fast those change. It belongs to the vial, so it carries on wherever the vial goes.
-typedef struct { double lean, leaning, slope, sloping, ripple, stir, lift, falling; float lit; } Motion;
+typedef struct { double lean, leaning, slope, sloping, ripple, stir, lift, falling; float lit, wake; } Motion;
 static Motion g_motion[VIAL_COUNT];
 
 static bool calm(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+
+// How bright a vial's liquid should be. While Hemotype is on they all show their color, as if lit from behind, and the
+// one under the pointer wakes up. Only the one in use glows, which is `lit`. The case holds many, so it is dimmer.
+static bool is_near(int look);
+static float wake_of(int look) {
+    if (!g_shown[V_ON]) return 0;
+    if (is_lit(look)) return 1;
+    return is_near(look) || look == g_carried ? 0.85 : place_of(look) >= 0 ? 0.48 : 0.32;
+}
 
 // Moves a vial on by `step` seconds. It rocks on its base like a stiff spring; the liquid is a slower
 // one, thrown about by the rocking, and breaks into ripples as it goes.
@@ -131,6 +140,9 @@ static void move_vial(int look, double step) {
     const double part = 1.0 / 480;
     // The lamps fade over, like gas catching.
     m->lit = is_lit(look) + (m->lit - is_lit(look)) * exp(-step * 6);
+    float wake = wake_of(look);
+    m->wake = wake + (m->wake - wake) * exp(-step * 9);
+    if (fabsf(m->wake - wake) < 0.004) m->wake = wake;  // a vial at rest is traced again whenever this changes
     for (; step > 0; step -= part) {
         double dt = MIN(step, part), pull = -420 * m->lean - 7.5 * m->leaning;
         if (look == g_carried) pull = -90 * m->lean - 7.5 * m->leaning;  // held by the cap, it swings wider
@@ -159,7 +171,7 @@ static bool is_moving(int look) {
     const Motion *m = &g_motion[look];
     // Below this the movement is a fraction of a pixel.
     bool still = fabs(m->leaning) < 0.05 && fabs(m->sloping) < 0.15 && fabs(m->slope) < 0.012 && m->ripple < 0.0015;
-    return !still || m->lift > 0 || fabs(m->lit - is_lit(look)) > 0.01;
+    return !still || m->lift > 0 || fabs(m->lit - is_lit(look)) > 0.01 || m->wake != wake_of(look);
 }
 
 static void fill_place(Scene *s, int i, int look) {
@@ -167,6 +179,7 @@ static void fill_place(Scene *s, int i, int look) {
     if (look < 0) return;
     const Motion *m = &g_motion[look];
     s->lit[i] = m->lit;
+    s->wake[i] = m->wake;
     s->tilt[i] = m->lean;
     s->slope[i] = m->slope;
     s->ripple[i] = MIN(m->ripple, 0.02);
@@ -260,7 +273,7 @@ static const double GRIP = 1.5;  // how high up a vial is held
     for (int i = 0; i < 4; i++) {
         int look = [self lookAt:i];
         if (look >= 0 && _clock) move_vial(look, step);
-        if (look >= 0 && (!_clock || self.row >= 0)) g_motion[look] = (Motion){.stir = g_motion[look].stir, .lit = _clock ? g_motion[look].lit : is_lit(look)};
+        if (look >= 0 && (!_clock || self.row >= 0)) g_motion[look] = (Motion){.stir = g_motion[look].stir, .lit = _clock ? g_motion[look].lit : is_lit(look), .wake = _clock ? g_motion[look].wake : wake_of(look)};
         fill_place(&s, i, look);
     }
     if (self.row == ROW_HAND) {  // held by the neck, so that is what stays put and the base swings
@@ -372,6 +385,12 @@ static void let_go(void) {
 @property(nonatomic) int look;
 @property bool target;  // a carried vial is over it
 @end
+static __weak HemotypeTile *g_near;  // the one under the pointer
+static bool is_near(int look) { HemotypeTile *t = g_near; return t && t.look == look; }
+static void point_at(HemotypeTile *t) {
+    g_near = t;
+    each_scene(^(HemotypeScene *s) { [s follow]; });
+}
 // How each label in the case was stuck on: its slant in degrees, and how far it is off the middle. Most are near straight.
 static const double SLANT[12][2] = {{-0.4, 0}, {0.5, 1}, {-2.6, -1}, {0.3, 0}, {1.9, 1}, {-0.5, -1}, {0, 0}, {0.6, 0}, {-0.3, 0}, {0.4, 1}, {-1.7, 0}, {2.8, -1}};
 
@@ -393,11 +412,17 @@ static const double SLANT[12][2] = {{-0.4, 0}, {0.5, 1}, {-2.6, -1}, {0.3, 0}, {
 - (void)mouseEntered:(NSEvent *)e {
     _near = true;
     self.needsDisplay = YES;
+    point_at(self);
     bool left = [self convertPoint:e.locationInWindow fromView:nil].x < NSMidX(self.bounds);
     [self knock:left ? 1.2 : -1.2];
 }
 - (void)mouseMoved:(NSEvent *)e { [self knock:MAX(-0.23, MIN(0.23, e.deltaX * 0.02))]; }
-- (void)mouseExited:(NSEvent *)e { (void)e; _near = false; self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)e {
+    (void)e;
+    _near = false;
+    self.needsDisplay = YES;
+    if (g_near == self) point_at(nil);
+}
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     int look = self.look;
@@ -956,6 +981,7 @@ static void light_icon(void) {
 static void hide_case(void);
 static void close_panel(void) {
     let_go();
+    g_near = nil;
     hide_case();
     [g_window orderOut:nil];
     each_scene(^(HemotypeScene *v) { scene_forget((CAMetalLayer *)v.layer); });  // their clocks stop with the window
