@@ -1,7 +1,7 @@
 /// Hemotype: a paper-like screen for macOS.
 Package {
     name: "hemotype"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "hemotype.main"
     ffi: Ffi {
         symbols: [
